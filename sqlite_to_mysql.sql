@@ -6,6 +6,7 @@
 ---SET FOREIGN_KEY_CHECKS = 0;
 ---SET NAMES utf8mb4;
 
+DROP TABLE IF EXISTS completed_bond_trades;
 DROP TABLE IF EXISTS identification_audit;
 DROP TABLE IF EXISTS transaction_messages;
 DROP TABLE IF EXISTS transactions;
@@ -20,7 +21,7 @@ CREATE TABLE schema_version (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO schema_version (version, applied_at)
-VALUES (6, UTC_TIMESTAMP());
+VALUES (8, UTC_TIMESTAMP());
 
 CREATE TABLE messages (
     message_id VARCHAR(64) NOT NULL,
@@ -84,6 +85,21 @@ CREATE TABLE transactions (
     units_assumed TINYINT NULL,
     ytm_is_two_way TINYINT NULL,
     settlement_text LONGTEXT NULL,
+    settlement_term VARCHAR(32) NULL,
+    settlement_date DATE NULL,
+    bond_type VARCHAR(50) NULL,
+    issuer_category VARCHAR(128) NULL,
+    classification_source VARCHAR(128) NULL,
+    classification_confidence DOUBLE NULL,
+    classification_status VARCHAR(128) NULL,
+    dealer_side VARCHAR(32) NULL,
+    counterparty LONGTEXT NULL,
+    offer_side VARCHAR(32) NULL,
+    beneficial_owner VARCHAR(128) NULL,
+    potential_owner_side VARCHAR(32) NULL,
+    intermediary_role VARCHAR(128) NULL,
+    owner_identification_confidence DOUBLE NULL,
+    owner_identification_status VARCHAR(128) NULL,
     maturity_text LONGTEXT NULL,
     maturity_ym VARCHAR(16) NULL,
     partial_isin_text VARCHAR(32) NULL,
@@ -101,7 +117,7 @@ CREATE TABLE transactions (
         (source_hash, context_id, deal_index),
     KEY idx_transactions_bond_id (bond_id),
     CONSTRAINT transactions_status_check CHECK (
-        status IS NULL OR status IN ('PENDING', 'CONCLUDED', 'REJECTED')
+        status IS NULL OR status IN ('PENDING', 'CONCLUDED', 'CANCELLED')
     ),
     CONSTRAINT transactions_bond_fk FOREIGN KEY (bond_id)
         REFERENCES bonds (bond_id)
@@ -138,6 +154,38 @@ CREATE TABLE identification_audit (
         REFERENCES transactions (transaction_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE completed_bond_trades (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    trade_id VARCHAR(64) NOT NULL,
+    deal_id BIGINT NOT NULL,
+    instrument_name VARCHAR(255) NOT NULL,
+    isin VARCHAR(12) NOT NULL,
+    issuer_name VARCHAR(255) NOT NULL,
+    bond_type VARCHAR(50) NOT NULL,
+    buyer_name VARCHAR(255) NOT NULL,
+    seller_name VARCHAR(255) NOT NULL,
+    face_value DECIMAL(20, 2) NOT NULL,
+    currency VARCHAR(10) NOT NULL,
+    coupon_rate DECIMAL(10, 4) NULL,
+    maturity_date DATE NOT NULL,
+    clean_price DECIMAL(12, 6) NULL,
+    dirty_price DECIMAL(12, 6) NULL,
+    ytm DECIMAL(10, 6) NULL,
+    trade_date DATE NOT NULL,
+    settlement_date DATE NULL,
+    trade_status VARCHAR(20) NOT NULL,
+    validation_status VARCHAR(20) NOT NULL,
+    extraction_confidence DECIMAL(4, 3) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_completed_bond_trades_trade_id (trade_id),
+    UNIQUE KEY uq_completed_bond_trades_deal_id (deal_id),
+    KEY idx_completed_trades_isin (isin),
+    KEY idx_completed_trades_trade_date (trade_date),
+    KEY idx_completed_trades_status (trade_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Normalize legacy SQLite status values if this script is combined with
 -- exported data that still contains the old lifecycle names.
 -- No legacy status rows exist in a newly created database.
@@ -146,7 +194,7 @@ SET status = 'PENDING'
 WHERE status IN ('INITIATED', 'NEGOTIATING', 'UNCERTAIN');
 
 UPDATE transactions
-SET status = 'REJECTED'
-WHERE status IN ('CANCELLED', 'DISCARDED');
+SET status = 'CANCELLED'
+WHERE status IN ('REJECTED', 'CANCELED', 'CANCEL', 'DISCARDED');
 
 SET FOREIGN_KEY_CHECKS = 1;

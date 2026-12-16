@@ -267,14 +267,18 @@ class DealStackManagerTests(unittest.TestCase):
         active = self.manager.get_active_stacks("CHAT:test")
         self.assertEqual(len(active), 1)
         self.assertEqual(len(active[0].messages), 3)
-        self.assertEqual(active[0].terms.yield_value, 7.25)
+        self.assertEqual(active[0].terms.yield_value, 7.245)
+        self.assertEqual(
+            [item["yield_value"] for item in active[0].terms.yield_history],
+            [7.25, 7.24, 7.245],
+        )
         yield_conflicts = [
             item
             for item in active[0].terms.conflicting_terms
             if item["field"] == "yield_value"
         ]
         self.assertEqual(len(yield_conflicts), 2)
-        self.assertEqual(yield_conflicts[-1]["existing_message_id"], "m1")
+        self.assertEqual(yield_conflicts[-1]["existing_message_id"], "m2")
         self.assertEqual(yield_conflicts[-1]["message_id"], "m3")
 
     # ----------------------------------------------------------------------
@@ -661,6 +665,27 @@ class DealStackManagerTests(unittest.TestCase):
         self.assertEqual(len(gs_stacks), 1)
         for stack in stacks:
             self.assertEqual(stack.status.value, "CONCLUDED")
+
+    def test_confirming_wording_records_confirmation_evidence(self):
+        self.manager.process_message({
+            "message_id": "m1",
+            "chat_key": "CHAT:confirming",
+            "sender": "Buyer A",
+            "message_text": "Buying 3Cr Maharashtra SDL 8.25% 2029 @ 8.29",
+            "timestamp": "2026-11-03T10:00:00",
+        })
+        self.manager.process_message({
+            "message_id": "m2",
+            "chat_key": "CHAT:confirming",
+            "sender": "Seller B",
+            "message_text": "Confirming 3Cr Maharashtra SDL 8.25% 2029 at 8.29",
+            "timestamp": "2026-11-03T10:01:00",
+        })
+
+        sealed = self.manager.get_sealed_stacks("CHAT:confirming")
+        self.assertEqual(len(sealed), 1)
+        self.assertEqual(sealed[0].status, StackStatus.CONCLUDED)
+        self.assertEqual(sealed[0].terms.seller_confirmation_message_ids, ["m2"])
 
 
 if __name__ == "__main__":

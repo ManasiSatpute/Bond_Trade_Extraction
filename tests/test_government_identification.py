@@ -216,3 +216,83 @@ def test_reviewer_selected_candidate_is_a_user_edit_not_source_evidence(tmp_path
     assert result.status is BondMatchStatus.PRIMARY_ISIN_MATCH
     assert result.reviewer_selected_isin is True
     assert result.normalized_isin == "US0378331005"
+
+
+def test_two_digit_month_year_parses_for_maturity():
+    assert _parse_maturity("June 27") == date(2027, 6, 1)
+    assert _parse_maturity("May 28") == date(2028, 5, 1)
+    assert _parse_maturity("Feb-31") == date(2031, 2, 1)
+
+
+def test_government_fallback_uses_main_reference_index_and_excludes_mutual_funds(tmp_path):
+    index = _write_reference(
+        tmp_path / "corporate.csv",
+        [
+            (
+                "IN0020160019",
+                "GOVERNMENT OF INDIA",
+                "GOVERNMENT OF INDIA 18445 GOI 09MY30 7.61 FV RS 100",
+                "09-May-2030",
+                "7.610000",
+                "INR",
+            ),
+            (
+                "IN2220190085",
+                "STATE DEVELOPMENT LOAN",
+                "STATE DEVELOPMENT LOAN 22325 MH 23OT29 7.2 FV RS 100",
+                "23-Oct-2029",
+                "7.200000",
+                "INR",
+            ),
+            (
+                "IN2520190041",
+                "STATE DEVELOPMENT LOAN",
+                "STATE DEVELOPMENT LOAN 22519 MIZ 04DC29 7.2 FV RS 100",
+                "04-Dec-2029",
+                "7.200000",
+                "INR",
+            ),
+            (
+                "INF200KA1T14",
+                "SBI MUTUAL FUND",
+                "SBI STATE DEVELOPMENT LOAN 2029 7.20% INDEX FUND",
+                "23-Oct-2029",
+                "7.200000",
+                "INR",
+            ),
+        ],
+    )
+
+    goi_source = "7.61% GOI 2030"
+    goi_result = match_bond(
+        BondMatchRequest(
+            trade_message_id="trade-1",
+            instrument_type="GOI",
+            coupon_rate="7.61",
+            maturity_date="2030",
+            instrument_type_evidence=_evidence(goi_source, "GOI", "instrument_type"),
+            coupon_evidence=_evidence(goi_source, "7.61", "coupon_rate"),
+            maturity_evidence=_evidence(goi_source, "2030", "maturity_date"),
+        ),
+        index,
+    )
+    assert goi_result.status is BondMatchStatus.IDENTIFIED_BY_TERMS
+    assert [r.normalized_isin for r in goi_result.candidate_references] == ["IN0020160019"]
+
+    sdl_source = "7.20% Maharashtra SDL 2029"
+    sdl_result = match_bond(
+        BondMatchRequest(
+            trade_message_id="trade-1",
+            instrument_type="SDL",
+            raw_issuer_text="Maharashtra",
+            coupon_rate="7.20",
+            maturity_date="2029",
+            issuer_evidence=_evidence(sdl_source, "Maharashtra", "issuer"),
+            instrument_type_evidence=_evidence(sdl_source, "SDL", "instrument_type"),
+            coupon_evidence=_evidence(sdl_source, "7.20", "coupon_rate"),
+            maturity_evidence=_evidence(sdl_source, "2029", "maturity_date"),
+        ),
+        index,
+    )
+    assert sdl_result.status is BondMatchStatus.IDENTIFIED_BY_TERMS
+    assert [r.normalized_isin for r in sdl_result.candidate_references] == ["IN2220190085"]

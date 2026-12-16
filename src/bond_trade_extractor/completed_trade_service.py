@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import uuid
 from datetime import date, datetime
@@ -86,7 +87,14 @@ class CompletedTradeExtraction(BaseModel):
 
 
 def _engine(database_url: str) -> Tuple[Engine, bool]:
+    if not database_url or not str(database_url).strip():
+        raise ValueError("DATABASE_URL is required and must use mysql+pymysql://.")
     if database_url.startswith("sqlite:"):
+        if os.getenv("BOND_TRADE_EXTRACTOR_TESTING") != "1":
+            raise ValueError(
+                "SQLite is only supported in isolated tests; configure a "
+                "mysql+pymysql:// DATABASE_URL."
+            )
         return create_engine(database_url), True
     return mysql_db._engine(database_url), False
 
@@ -413,9 +421,46 @@ def prepare_completed_trade(
         rejection = True
         reasons.append("Buyer and seller cannot be the same party.")
 
+    deal_message_ids: List[str] = []
+    seen_deal_message_ids: set[str] = set()
+
+    def _add_deal_message_id(candidate: Any) -> None:
+        if (
+            isinstance(candidate, str)
+            and candidate
+            and candidate not in seen_deal_message_ids
+        ):
+            seen_deal_message_ids.add(candidate)
+            deal_message_ids.append(candidate)
+
+    for key in (
+        "message_ids",
+        "evidence_message_ids",
+        "buyer_confirmation_message_ids",
+        "seller_confirmation_message_ids",
+    ):
+        for candidate in deal.get(key) or []:
+            _add_deal_message_id(candidate)
+    number_map = deal.get("message_number_map")
+    evidence_map = deal.get("evidence")
+    if isinstance(number_map, Mapping) and isinstance(evidence_map, Mapping):
+        for citations in evidence_map.values():
+            if isinstance(citations, list):
+                for citation in citations:
+                    if isinstance(citation, str):
+                        _add_deal_message_id(number_map.get(citation.strip()))
+
+    scoped_messages = [
+        source_by_id[message_id]
+        for message_id in deal_message_ids
+        if message_id in source_by_id
+    ]
+    if not scoped_messages:
+        scoped_messages = parsed_messages
+
     source_text = "\n".join(
         str(message.get("message_text") or "")
-        for message in parsed_messages
+        for message in scoped_messages
     )
     if isin and isin not in source_text.upper():
         reasons.append("ISIN is not present in the supplied source messages.")

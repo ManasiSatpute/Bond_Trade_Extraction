@@ -1,6 +1,7 @@
 """Backend selection for application database operations."""
 
 import logging
+import os
 from typing import Any, Dict, Optional
 
 from sqlalchemy.engine import make_url
@@ -10,18 +11,37 @@ from . import config, db, mysql_db
 logger = logging.getLogger(__name__)
 
 
+def _testing_mode() -> bool:
+    return os.getenv("BOND_TRADE_EXTRACTOR_TESTING") == "1"
+
+
 def _configured_url() -> str:
-    return config.DATABASE_URL
+    url = (config.DATABASE_URL or "").strip()
+    if not url:
+        raise ValueError(
+            "DATABASE_URL is required and must use mysql+pymysql://."
+        )
+    return url
 
 
 def _backend(url: Optional[str] = None) -> str:
-    driver = make_url(url or _configured_url()).drivername
-    if driver == "sqlite":
-        return "sqlite"
+    target_url = (url if url is not None else _configured_url()).strip()
+    if not target_url:
+        raise ValueError(
+            "DATABASE_URL is required and must use mysql+pymysql://."
+        )
+    driver = make_url(target_url).drivername
     if driver == "mysql+pymysql":
         return "mysql"
+    if driver == "sqlite":
+        if _testing_mode():
+            return "sqlite"
+        raise ValueError(
+            "SQLite is only supported in isolated tests; configure a "
+            "mysql+pymysql:// DATABASE_URL."
+        )
     raise ValueError(
-        "DATABASE_URL must use sqlite:/// or mysql+pymysql://."
+        "DATABASE_URL must use mysql+pymysql://."
     )
 
 

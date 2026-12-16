@@ -427,7 +427,7 @@ class AppReviewStoreTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
-            {"backend": "sqlite", "ok": True, "schema_version": 6},
+            {"backend": "sqlite", "ok": True, "schema_version": 7},
         )
         self.assertNotIn("DATABASE_URL", response.text)
 
@@ -554,6 +554,56 @@ class AppReviewStoreTests(unittest.TestCase):
                 {0},
             )
             self.assertFalse(any(name.startswith("pipeline_") for name in table_names))
+
+    def test_patch_price_clears_missing_price_and_ytm_reason(self):
+        deal = extraction(
+            0,
+            price=None,
+            ytm=None,
+            isin_text="US0378331005",
+            owner_side="BUY",
+            quantity_text="5 Cr",
+            review_reasons=["Missing price and YTM"],
+            needs_review=True,
+        )
+        self.store_session([deal])
+        with patch.object(
+            app.pipeline,
+            "validate_extraction",
+            side_effect=lambda candidate, **kwargs: dict(candidate),
+        ):
+            response = self.client.patch(
+                "/deals/review-upload/0",
+                json={"price": 99.25},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["price"], 99.25)
+        self.assertNotIn("Missing price and YTM", body["review_reasons"])
+
+    def test_load_sample_persists_messages_and_uses_isolated_stack_manager(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "sample-persist.sqlite"
+            database_url = "sqlite:///" + database_path.as_posix()
+            with (
+                patch.object(app.config, "DATABASE_URL", database_url),
+                TestClient(app.app) as client,
+            ):
+                app.storage.init_db()
+                first = client.post("/load-sample/chat_single_deal.txt")
+                second = client.post("/load-sample/chat_single_deal.txt")
+
+                self.assertEqual(first.status_code, 200)
+                self.assertEqual(second.status_code, 200)
+                first_id = first.json()["upload_id"]
+                second_id = second.json()["upload_id"]
+                self.assertIsNot(
+                    app.UPLOAD_SESSIONS[first_id]["deal_stack_manager"],
+                    app.UPLOAD_SESSIONS[second_id]["deal_stack_manager"],
+                )
+                stored = app.storage.fetch_database_data()
+                self.assertGreater(stored["counts"]["messages"], 0)
 
 
 if __name__ == "__main__":

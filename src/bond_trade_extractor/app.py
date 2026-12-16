@@ -33,11 +33,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, StrictInt
 from starlette.concurrency import run_in_threadpool
 
-from . import config, db
+from . import config
 from . import llm_client
 from . import pipeline
 from . import privacy
 from . import storage
+from . import storage_helpers
+from .normalize import format_settlement_display
 from .stack_contexts import build_contexts_from_stacks
 from .deal_stack_manager import DealStackManager
 from .bond_matching import BondMatchResult
@@ -217,7 +219,6 @@ app.add_middleware(
 # In-memory session cache for uploads
 UPLOAD_SESSIONS: Dict[str, Dict[str, Any]] = {}
 _SESSION_LOCK = threading.RLock()
-_DEAL_STACK_MANAGER = DealStackManager()
 
 
 def _prune_expired_upload_sessions(now: float) -> None:
@@ -263,22 +264,13 @@ def get_index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
-@app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
-    """
-    Step 1 & 2: Receive WhatsApp .txt or .json export, parse raw messages,
-    return parsed messages immediately to frontend (Step 3).
-    """
-    try:
-        content_bytes = await file.read()
-        raw_text = _decode_uploaded_chat(content_bytes)
-    except Exception:
-        logger.exception("Failed to read uploaded file")
-        raise HTTPException(status_code=400, detail="Failed to read uploaded file.")
-
+def _create_persisted_upload_session(
+    raw_text: str,
+    content_bytes: bytes,
+    filename: str,
+) -> Dict[str, Any]:
     upload_id = str(uuid.uuid4())
     source_hash = hashlib.sha256(content_bytes).hexdigest()
-    filename = file.filename or "chat_export.txt"
 
     parsed_messages, parse_report = pipeline.parse_raw_chat_content(
         raw_text,
@@ -335,8 +327,7 @@ async def upload_file(file: UploadFile = File(...)):
         "context_message_maps": {},
         "prompt_version": pipeline.get_prompt_version(),
         "model_name": pipeline.MODEL_NAME,
-        "deal_stack_manager": _DEAL_STACK_MANAGER,
-        "deal_stack_manager": _DEAL_STACK_MANAGER,
+        "deal_stack_manager": DealStackManager(),
     })
 
     return {
@@ -366,6 +357,26 @@ async def upload_file(file: UploadFile = File(...)):
             for m in parsed_messages
         ],
     }
+
+
+@app.post("/upload")
+async def upload_file(file: UploadFile = File(...)):
+    """
+    Step 1 & 2: Receive WhatsApp .txt or .json export, parse raw messages,
+    return parsed messages immediately to frontend (Step 3).
+    """
+    try:
+        content_bytes = await file.read()
+        raw_text = _decode_uploaded_chat(content_bytes)
+    except Exception:
+        logger.exception("Failed to read uploaded file")
+        raise HTTPException(status_code=400, detail="Failed to read uploaded file.")
+
+    return _create_persisted_upload_session(
+        raw_text,
+        content_bytes,
+        file.filename or "chat_export.txt",
+    )
 
 
 @app.post("/extract/{upload_id}")
@@ -403,9 +414,13 @@ async def extract_trades(upload_id: str):
         and message.get("message_text") is not None
     ]
     if config.USE_DEAL_STACKS and usable_stack_messages:
+        stack_manager = session.get("deal_stack_manager")
+        if stack_manager is None:
+            stack_manager = DealStackManager()
+            session["deal_stack_manager"] = stack_manager
         contexts, unassigned_messages = build_contexts_from_stacks(
             session["parsed_messages"],
-            manager=session.get("deal_stack_manager") or _DEAL_STACK_MANAGER,
+            manager=stack_manager,
         )
         selected_contexts = [
             context
@@ -432,6 +447,10 @@ async def extract_trades(upload_id: str):
         selected_contexts,
         key=lambda context: str(context.get("start") or context.get("context_id")),
     )
+    skipped_context_limit = 0
+    if config.MAX_CONTEXTS is not None and len(selected_contexts) > config.MAX_CONTEXTS:
+        skipped_context_limit = len(selected_contexts) - config.MAX_CONTEXTS
+        selected_contexts = selected_contexts[: config.MAX_CONTEXTS]
 
     contexts_total = len(selected_contexts)
     job = {
@@ -466,7 +485,7 @@ async def extract_trades(upload_id: str):
             contexts,
             selected_contexts,
             skipped_low_relevance,
-            0,
+            skipped_context_limit,
         )
     )
     session["unassigned_messages"] = unassigned_messages
@@ -1399,6 +1418,11 @@ async def update_extracted_deal(
                     updated_deal["settlement_needs_review"] = True
         else:
             updated_deal[field] = edited_fields[field]
+    updated_deal["settlement_display"] = format_settlement_display(
+        updated_deal.get("settlement_date"),
+        updated_deal.get("settlement_text"),
+        updated_deal.get("settlement_term") or updated_deal.get("settlement_label"),
+    )
     if isinstance(normalized_deal.get("evidence"), dict):
         updated_evidence = dict(updated_deal.get("evidence") or {})
         for field in edited_fields:
@@ -1474,8 +1498,15 @@ async def update_extracted_deal(
     identification_results[position] = match_result
     if (
         identity_fields
-        | {"owner_side", "maturity_text", "settlement_text", "quantity_text", "ytm"}
-    ).intersection(edited_fields) or updated_deal.get("price") is None:
+        | {
+            "owner_side",
+            "maturity_text",
+            "settlement_text",
+            "quantity_text",
+            "ytm",
+            "price",
+        }
+    ).intersection(edited_fields):
         review_reasons, summary_needs_review = pipeline.compute_deal_review_summary(
             updated_deal,
             updated_deal.get("identification"),
@@ -1683,6 +1714,49 @@ async def store_extracted_data(
 
     source_persistence_complete = False
     try:
+        completed_candidates = []
+        stack_deal_counts: Counter = Counter()
+        context_deal_indexes: Dict[str, Any] = {}
+        for deal, evaluation in zip(selected_deals, completion_evaluations):
+            try:
+                stable_context_id = storage_helpers._context_identity(
+                    deal, parsed_messages
+                )
+            except ValueError:
+                if evaluation["eligible"]:
+                    raise
+                continue
+            deal_index = storage_helpers._deal_index_for_storage(
+                deal,
+                stable_context_id,
+                context_deal_indexes,
+            )
+            if not evaluation["eligible"]:
+                continue
+            source_transaction_id = storage_helpers._deterministic_transaction_id(
+                session.get("source_hash"),
+                stable_context_id,
+                deal_index,
+            )
+            stack_id = deal.get("source_stack_id") or deal.get("stack_id")
+            if not isinstance(stack_id, str) or not stack_id:
+                raise ValueError(
+                    "Eligible completed trade is missing its dynamic deal-stack ID."
+                )
+            stack_deal_counts[stack_id] += 1
+            completed_candidates.append(
+                (stack_id, deal_index, source_transaction_id, evaluation["payload"])
+            )
+
+        completed_entries = [
+            (
+                f"{stack_id}:{deal_index}" if stack_deal_counts[stack_id] > 1 else stack_id,
+                source_transaction_id,
+                payload,
+            )
+            for stack_id, deal_index, source_transaction_id, payload in completed_candidates
+        ]
+
         counts = storage.persist_upload(
             chat_id=upload_id,
             parsed_messages=selected_messages,
@@ -1697,39 +1771,6 @@ async def store_extracted_data(
         )
         source_persistence_complete = True
 
-        completed_entries = []
-        context_deal_indexes: Dict[str, Any] = {}
-        for deal, evaluation in zip(selected_deals, completion_evaluations):
-            try:
-                stable_context_id = db._context_identity(deal, parsed_messages)
-            except ValueError:
-                if evaluation["eligible"]:
-                    raise
-                continue
-            deal_index = db._deal_index_for_storage(
-                deal,
-                stable_context_id,
-                context_deal_indexes,
-            )
-            if not evaluation["eligible"]:
-                continue
-            source_transaction_id = db._deterministic_transaction_id(
-                session.get("source_hash"),
-                stable_context_id,
-                deal_index,
-            )
-            stack_id = deal.get("source_stack_id") or deal.get("stack_id")
-            if not isinstance(stack_id, str) or not stack_id:
-                raise ValueError(
-                    "Eligible completed trade is missing its dynamic deal-stack ID."
-                )
-            completed_entries.append(
-                (
-                    f"{stable_context_id}:{deal_index}",
-                    source_transaction_id,
-                    evaluation["payload"],
-                )
-            )
         completed_counts = persist_completed_trades(completed_entries)
 
         identification_counts: Dict[str, int] = counts.get(
@@ -1912,46 +1953,7 @@ def load_sample_file(filename: str):
         content_bytes = f.read()
     raw_text = _decode_uploaded_chat(content_bytes)
 
-    upload_id = str(uuid.uuid4())
-    source_hash = hashlib.sha256(content_bytes).hexdigest()
-    parsed_messages, parse_report = pipeline.parse_raw_chat_content(
-        raw_text,
-        chat_id=source_hash,
-        return_report=True,
-    )
-
-    _store_upload_session(upload_id, {
-        "upload_id": upload_id,
-        "filename": safe_name,
-        "source_hash": source_hash,
-        "raw_text": raw_text,
-        "parsed_messages": parsed_messages,
-        "parse_report": parse_report,
-        "extractions": [],
-        "token_usage": {},
-        "context_window": {},
-        "context_message_maps": {},
-        "prompt_version": pipeline.get_prompt_version(),
-        "model_name": pipeline.MODEL_NAME,
-        "deal_stack_manager": _DEAL_STACK_MANAGER,
-    })
-
-    return {
-        "upload_id": upload_id,
-        "filename": safe_name,
-        "parsed_count": len(parsed_messages),
-        "parse_report": parse_report,
-        "messages": [
-            {
-                "message_id": m["message_id"],
-                "sender": m["sender"],
-                "timestamp": m["timestamp"],
-                "message_text": m["message_text"],
-                "group_name": m.get("group_name", "Default"),
-            }
-            for m in parsed_messages
-        ],
-    }
+    return _create_persisted_upload_session(raw_text, content_bytes, safe_name)
 
 
 # Mount static assets

@@ -61,7 +61,7 @@ from .lifecycle import (
 logger = logging.getLogger(__name__)
 
 _CONFIRMATION_RE = re.compile(
-    r"\b(?:confirm(?:ed)?|agree(?:d)?|accept(?:ed)?|done|closed)\b|"
+    r"\b(?:confirm(?:ed|ing)?|agree(?:d)?|accept(?:ed)?|done|closed)\b|"
     r"\b(?:(?:i|we)(?:'ll|\s+will)?\s+)?take\b[^?;\n]{0,60}\b(?:at|@)\s*\d",
     re.I,
 )
@@ -822,6 +822,8 @@ class DealStackManager:
         # with late-arriving / conflicting messages.
         if is_sealed:
             self._record_post_seal_observations(stack, features, msg_timestamp, is_late=is_late)
+            if not is_late and stack.status == StackStatus.CONCLUDED:
+                self._record_confirmation_evidence(stack, features, event_enum)
             audit_event = StackEvent(
                 stack_id=stack.stack_id,
                 message_id=msg_id,
@@ -877,7 +879,7 @@ class DealStackManager:
                 or stack.terms.yield_value is not None
                 or stack.terms.price is not None
             )
-            if has_terms and self._has_bilateral_confirmation(stack) and not stack.terms.is_indicative:
+            if has_terms and self._has_sufficient_confirmation(stack):
                 stack.internal_lifecycle_status = LifecycleStatus.CONCLUDED.value
                 self.conclude_stack(
                     stack.stack_id,
@@ -1125,6 +1127,53 @@ class DealStackManager:
             and seller_ids.issubset(stack_message_ids)
         )
 
+    @staticmethod
+    def _has_counterparty_accepted_quote(stack: DealStack) -> bool:
+        if stack.terms.is_indicative:
+            return False
+        if stack.terms.price is None and stack.terms.yield_value is None:
+            return False
+        buyer = " ".join((stack.terms.buyer or "").casefold().split())
+        seller = " ".join((stack.terms.seller or "").casefold().split())
+        if buyer and seller and buyer == seller:
+            return False
+
+        msg_by_id = {message.message_id: message for message in stack.messages}
+        quote_senders = {
+            " ".join(str(item.get("sender") or "").casefold().split())
+            for item in (*stack.terms.yield_history, *stack.terms.price_history)
+            if item.get("sender")
+        }
+        if not quote_senders:
+            return False
+
+        confirm_ids = set(stack.terms.buyer_confirmation_message_ids) | set(
+            stack.terms.seller_confirmation_message_ids
+        )
+        confirm_senders = {
+            " ".join((msg_by_id[mid].sender or "").casefold().split())
+            for mid in confirm_ids
+            if mid in msg_by_id and msg_by_id[mid].sender
+        }
+        if not confirm_senders:
+            for evt in stack.events:
+                if (
+                    evt.event_type in {"BUYER_CONFIRMATION", "SELLER_CONFIRMATION", "DEAL_CONFIRMED"}
+                    and evt.message_id in msg_by_id
+                    and msg_by_id[evt.message_id].sender
+                ):
+                    confirm_senders.add(
+                        " ".join(msg_by_id[evt.message_id].sender.casefold().split())
+                    )
+
+        return any(bool(quote_senders - {sender}) for sender in confirm_senders)
+
+    @classmethod
+    def _has_sufficient_confirmation(cls, stack: DealStack) -> bool:
+        if stack.terms.is_indicative:
+            return False
+        return cls._has_bilateral_confirmation(stack) or cls._has_counterparty_accepted_quote(stack)
+
     def _record_confirmation_evidence(
         self,
         stack: DealStack,
@@ -1169,6 +1218,20 @@ class DealStackManager:
             and stack.terms.seller_confirmation_message_ids
         ):
             stack.terms.is_indicative = False
+        if not stack.terms.is_indicative:
+            for conflict in stack.terms.conflicting_terms:
+                if not conflict.get("post_seal") and conflict.get("field") in {
+                    "yield_value",
+                    "price",
+                    "quantity",
+                    "settlement",
+                }:
+                    conflict["resolved"] = True
+                    conflict["resolution_message_id"] = features.message_id
+            stack.terms.has_conflicting_terms = any(
+                not conflict.get("resolved", False)
+                for conflict in stack.terms.conflicting_terms
+            )
 
     def _accumulate_terms(self, stack: DealStack, features: MessageBondFeatures) -> None:
         """
@@ -1180,6 +1243,8 @@ class DealStackManager:
         raw_msg = features.message_text
         sender_name = features.sender
         terms = stack.terms
+        if features.is_indicative is not None:
+            terms.is_indicative = features.is_indicative
 
         def _track_evidence(field_name: str, val: Any) -> None:
             terms.field_evidence.setdefault(field_name, []).append(msg_id)
@@ -1304,7 +1369,6 @@ class DealStackManager:
 
         # Quantity
         if features.quantity is not None:
-            has_conflict = False
             if (
                 terms.quantity is not None
                 and not quantities_match(
@@ -1315,11 +1379,9 @@ class DealStackManager:
                 )
             ):
                 _record_conflict("quantity", terms.quantity, features.quantity)
-                has_conflict = features.lifecycle_event_type != LifecycleEventType.TRADE_CORRECTED.value
-            if not has_conflict:
-                terms.quantity = features.quantity
-                if features.quantity_unit:
-                    terms.quantity_unit = features.quantity_unit
+            terms.quantity = features.quantity
+            if features.quantity_unit:
+                terms.quantity_unit = features.quantity_unit
             _track_evidence("quantity", features.quantity)
             terms.quantity_history.append({
                 "quantity": features.quantity,
@@ -1331,15 +1393,12 @@ class DealStackManager:
 
         # Yield Quote / Counteroffer level
         if features.yield_value is not None:
-            has_conflict = (
+            if (
                 terms.yield_value is not None
                 and abs(features.yield_value - terms.yield_value) > 0.0001
-            )
-            if has_conflict:
+            ):
                 _record_conflict("yield_value", terms.yield_value, features.yield_value)
-                has_conflict = features.lifecycle_event_type != LifecycleEventType.TRADE_CORRECTED.value
-            if not has_conflict:
-                terms.yield_value = features.yield_value
+            terms.yield_value = features.yield_value
             _track_evidence("yield_value", features.yield_value)
             terms.yield_history.append({
                 "yield_value": features.yield_value,
@@ -1350,15 +1409,12 @@ class DealStackManager:
 
         # Clean Price
         if features.price is not None:
-            has_conflict = (
+            if (
                 terms.price is not None
                 and abs(features.price - terms.price) > 0.0001
-            )
-            if has_conflict:
+            ):
                 _record_conflict("price", terms.price, features.price)
-                has_conflict = features.lifecycle_event_type != LifecycleEventType.TRADE_CORRECTED.value
-            if not has_conflict:
-                terms.price = features.price
+            terms.price = features.price
             _track_evidence("price", features.price)
             terms.price_history.append({
                 "price": features.price,
@@ -1515,14 +1571,14 @@ class DealStackManager:
                 logger.warning("Cannot conclude stack: stack_id %s not found", stack_id)
                 return None
 
-            if stack.terms.is_indicative or not self._has_bilateral_confirmation(stack):
+            if not self._has_sufficient_confirmation(stack):
                 stack.status = StackStatus.PENDING
                 stack.internal_lifecycle_status = LifecycleStatus.PENDING_CONFIRMATION.value
                 stack.requires_review = True
                 reason = (
                     "Indicative quote requires firm bilateral confirmation"
                     if stack.terms.is_indicative
-                    else "Buyer and seller confirmation evidence is required"
+                    else "Counterparty confirmation of trade terms is required"
                 )
                 if reason not in stack.review_reasons:
                     stack.review_reasons.append(reason)
@@ -1680,8 +1736,7 @@ class DealStackManager:
                 current_lc = res.new_status
                 if (
                     to_business_status(current_lc) == StackStatus.CONCLUDED.value
-                    and self._has_bilateral_confirmation(stack)
-                    and not stack.terms.is_indicative
+                    and self._has_sufficient_confirmation(stack)
                 ):
                     return self.conclude_stack(
                         stack.stack_id,

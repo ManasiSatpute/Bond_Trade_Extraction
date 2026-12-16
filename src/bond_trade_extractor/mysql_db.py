@@ -3,7 +3,7 @@
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -39,10 +39,27 @@ from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.dialects.mysql import TIMESTAMP as MYSQL_TIMESTAMP
 from sqlalchemy.engine import Engine
 
-from . import db
+from . import config
 from .bond_matching import BondMatchResult, BondMatchStatus
+from .normalize import (
+    format_settlement_display,
+    infer_settlement_date_from_timestamps,
+)
+from .storage_helpers import (
+    _context_identity,
+    _deal_evidence_payload,
+    _deal_index_for_storage,
+    _deterministic_transaction_id,
+    _json_default,
+    _link_authorized_by_evidence,
+    _match_evidence_payload,
+    _reference_record_payload,
+    _sender_hash,
+    _sender_name_for_storage,
+    _transaction_ids_for_deals,
+)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 MYSQL_BASELINE_SCHEMA_VERSION = 6
 metadata = MetaData()
 LONG_TEXT = Text().with_variant(LONGTEXT(), "mysql")
@@ -120,6 +137,21 @@ transactions_table = Table(
     Column("units_assumed", Integer),
     Column("ytm_is_two_way", Integer),
     Column("settlement_text", LONG_TEXT),
+    Column("settlement_term", String(32)),
+    Column("settlement_date", Date),
+    Column("bond_type", String(50)),
+    Column("issuer_category", String(128)),
+    Column("classification_source", String(128)),
+    Column("classification_confidence", Float),
+    Column("classification_status", String(128)),
+    Column("dealer_side", String(32)),
+    Column("counterparty", LONG_TEXT),
+    Column("offer_side", String(32)),
+    Column("beneficial_owner", String(128)),
+    Column("potential_owner_side", String(32)),
+    Column("intermediary_role", String(128)),
+    Column("owner_identification_confidence", Float),
+    Column("owner_identification_status", String(128)),
     Column("maturity_text", LONG_TEXT),
     Column("maturity_ym", String(16)),
     Column("partial_isin_text", String(32)),
@@ -310,6 +342,7 @@ def init_db(database_url: str) -> None:
             ).scalar_one_or_none()
             if current_version not in {
                 MYSQL_BASELINE_SCHEMA_VERSION,
+                7,
                 SCHEMA_VERSION,
             }:
                 raise RuntimeError(
@@ -341,14 +374,27 @@ def schema_version(database_url: str) -> Optional[int]:
 def _serialized(value: Any) -> Optional[str]:
     if value is None:
         return None
-    return json.dumps(value, ensure_ascii=False, default=db._json_default)
+    return json.dumps(value, ensure_ascii=False, default=_json_default)
+
+
+def _parse_iso_date(value: Any) -> Optional[date]:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip()[:10])
+    except ValueError:
+        return None
 
 
 def _message_values(message: Dict[str, Any], chat_id: str) -> Dict[str, Any]:
     return {
         "message_id": message["message_id"],
         "chat_id": chat_id,
-        "sender": db._sender_name_for_storage(message),
+        "sender": _sender_name_for_storage(message),
         "message_text": message["message_text"],
         "timestamp": message["timestamp"],
         "chat_key": message.get("chat_key"),
@@ -360,7 +406,7 @@ def _message_values(message: Dict[str, Any], chat_id: str) -> Dict[str, Any]:
         "media_kind": message.get("media_kind"),
         "replying_to_text": message.get("replying_to"),
         "noise_label": message.get("noise_label"),
-        "sender_hash": db._sender_hash(message.get("sender_number")),
+        "sender_hash": _sender_hash(message.get("sender_number")),
     }
 
 
@@ -423,7 +469,7 @@ def persist_upload(
 
     with _engine(database_url).begin() as connection:
         if source_hash is not None and not update_existing:
-            transaction_ids = db._transaction_ids_for_deals(
+            transaction_ids = _transaction_ids_for_deals(
                 source_hash,
                 valid_deals,
                 parsed_messages,
@@ -510,13 +556,13 @@ def persist_upload(
         for deal in validated_deals:
             if deal.get("extraction_failed"):
                 continue
-            context_id = db._context_identity(deal, parsed_messages)
-            deal_index = db._deal_index_for_storage(
+            context_id = _context_identity(deal, parsed_messages)
+            deal_index = _deal_index_for_storage(
                 deal,
                 context_id,
                 context_deal_indexes,
             )
-            transaction_id = db._deterministic_transaction_id(
+            transaction_id = _deterministic_transaction_id(
                 source_hash,
                 context_id,
                 deal_index,
@@ -639,12 +685,29 @@ def persist_upload(
                     else None
                 ),
                 "settlement_text": deal.get("settlement_text"),
+                "settlement_term": deal.get("settlement_term") or deal.get("settlement_label"),
+                "settlement_date": _parse_iso_date(deal.get("settlement_date")),
+                "bond_type": deal.get("bond_type"),
+                "issuer_category": deal.get("issuer_category"),
+                "classification_source": deal.get("classification_source"),
+                "classification_confidence": deal.get("classification_confidence"),
+                "classification_status": deal.get("classification_status"),
+                "dealer_side": deal.get("dealer_side"),
+                "counterparty": deal.get("counterparty"),
+                "offer_side": deal.get("offer_side"),
+                "beneficial_owner": deal.get("beneficial_owner"),
+                "potential_owner_side": deal.get("potential_owner_side"),
+                "intermediary_role": deal.get("intermediary_role"),
+                "owner_identification_confidence": deal.get(
+                    "owner_identification_confidence"
+                ),
+                "owner_identification_status": deal.get("owner_identification_status"),
                 "maturity_text": deal.get("maturity_text"),
                 "maturity_ym": deal.get("maturity_ym"),
                 "partial_isin_text": deal.get("partial_isin_text"),
                 "rfq_id": deal.get("rfq_id"),
                 "package_note": deal.get("package_note"),
-                "evidence_json": _serialized(db._deal_evidence_payload(deal)),
+                "evidence_json": _serialized(_deal_evidence_payload(deal)),
                 "warnings_json": _serialized(deal.get("warnings")),
                 "missing_fields_json": _serialized(deal.get("missing_fields")),
                 "confidence": deal.get("confidence"),
@@ -777,20 +840,20 @@ def _persist_identification_result(
     reference = result.matched_reference
     if authorized and reference is None:
         raise ValueError("A uniquely matched result must include its reference record.")
-    if authorized and not db._link_authorized_by_evidence(result, reference):
+    if authorized and not _link_authorized_by_evidence(result, reference):
         raise ValueError("The unique-match status is not supported by source evidence.")
 
     evidence_json = json.dumps(
-        db._match_evidence_payload(result),
+        _match_evidence_payload(result),
         ensure_ascii=False,
         sort_keys=True,
-        default=db._json_default,
+        default=_json_default,
     )
     candidates_json = json.dumps(
-        [db._reference_record_payload(record) for record in result.candidate_references],
+        [_reference_record_payload(record) for record in result.candidate_references],
         ensure_ascii=False,
         sort_keys=True,
-        default=db._json_default,
+        default=_json_default,
     )
     decision_payload = {
         "status": result.status.value,
@@ -802,7 +865,7 @@ def _persist_identification_result(
         "evidence": json.loads(evidence_json),
         "candidates": json.loads(candidates_json),
         "matched_reference": (
-            db._reference_record_payload(reference) if reference is not None else None
+            _reference_record_payload(reference) if reference is not None else None
         ),
     }
     decision_key = hashlib.sha256(
@@ -811,7 +874,7 @@ def _persist_identification_result(
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
-            default=db._json_default,
+            default=_json_default,
         ).encode("utf-8")
     ).hexdigest()
 
@@ -947,6 +1010,8 @@ def _persist_identification_result(
 
 
 def _json_value(value: Any) -> Any:
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
     if isinstance(value, Decimal):
         return float(value)
     return value
@@ -990,6 +1055,24 @@ def fetch_database_data(database_url: str) -> Dict[str, Any]:
                 link["transaction_id"]
             )
 
+        linked_timestamp_rows = connection.execute(
+            select(
+                transaction_messages_table.c.transaction_id,
+                messages_table.c.timestamp,
+            ).select_from(
+                transaction_messages_table.join(
+                    messages_table,
+                    transaction_messages_table.c.message_id
+                    == messages_table.c.message_id,
+                )
+            )
+        ).mappings().all()
+        timestamps_by_transaction: Dict[str, List[Any]] = {}
+        for ts_row in linked_timestamp_rows:
+            timestamps_by_transaction.setdefault(
+                ts_row["transaction_id"], []
+            ).append(ts_row["timestamp"])
+
         transactions = []
         for row in transaction_rows:
             transaction = {
@@ -1005,10 +1088,19 @@ def fetch_database_data(database_url: str) -> Dict[str, Any]:
                     transaction["ytm"] = float(transaction["ytm"])
                 except ValueError:
                     pass
-            transaction["settlement_display"] = (
-                transaction.get("settlement_text")
-                or transaction.get("settlement_date")
-                or "—"
+            if not transaction.get("settlement_date") and transaction.get("settlement_text"):
+                resolved_date = infer_settlement_date_from_timestamps(
+                    transaction.get("settlement_text"),
+                    transaction.get("evidence_json"),
+                    timestamps_by_transaction.get(transaction["transaction_id"], ()),
+                    market_holidays=config.MARKET_HOLIDAYS,
+                )
+                if resolved_date:
+                    transaction["settlement_date"] = resolved_date
+            transaction["settlement_display"] = format_settlement_display(
+                transaction.get("settlement_date"),
+                transaction.get("settlement_text"),
+                transaction.get("settlement_term"),
             )
             ytm = transaction.get("ytm")
             transaction["ytm_display"] = (

@@ -713,6 +713,21 @@ class JsonlParserTests(unittest.TestCase):
         self.assertEqual(report["skipped"], 1)
         self.assertEqual(report["media"], 1)
 
+    def test_jsonl_extracts_dict_replying_to_body(self):
+        content = jsonl({
+            "timestamp": "08/07/2026, 11:16:07 AM",
+            "direction": "INCOMING",
+            "chat_type": "PRIVATE",
+            "sender_name": "Person 25",
+            "sender_number": "Contact 38",
+            "message": "mail kela ka tyanna?",
+            "receiver_number": "Contact 51",
+            "replying_to": {"author_number": "", "body": "Confirm karu de tyala"},
+        })
+        messages = pipeline.parse_raw_chat_content(content, chat_id="real-world")
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["replying_to"], "Confirm karu de tyala")
+
 
 if __name__ == "__main__":
     unittest.main()

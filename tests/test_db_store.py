@@ -245,6 +245,7 @@ class DatabaseStoreTests(unittest.TestCase):
         self.assertEqual(transaction["ytm"], 10.08)
         self.assertEqual(transaction["ytm_display"], "10.08%")
         self.assertEqual(transaction["settlement_text"], "T+1")
+        self.assertEqual(transaction["settlement_display"], "2026-10-27 (T+1)")
         self.assertEqual(transaction["status"], "PENDING")
         self.assertEqual(transaction["needs_review"], 1)
         self.assertEqual(transaction["confidence"], 0.85)
@@ -328,8 +329,7 @@ class DatabaseStoreTests(unittest.TestCase):
         stored = db.fetch_database_data(self.db_path)["transactions"][0]
 
         self.assertEqual(stored["settlement_text"], "Mon VD")
-        self.assertEqual(stored["settlement_text"], "Mon VD")
-        self.assertEqual(stored["settlement_display"], "Mon VD")
+        self.assertEqual(stored["settlement_display"], "2026-10-26 (Mon VD)")
 
     def test_t_plus_one_stores_t1_with_known_date(self):
         deal = self.deals()[0]
@@ -341,7 +341,7 @@ class DatabaseStoreTests(unittest.TestCase):
         stored = db.fetch_database_data(self.db_path)["transactions"][0]
 
         self.assertEqual(stored["settlement_text"], "T+1")
-        self.assertEqual(stored["settlement_display"], "T+1")
+        self.assertEqual(stored["settlement_display"], "2026-10-27 (T+1)")
 
     def test_re_storing_upload_does_not_duplicate_messages(self):
         deals = self.deals()[:2]

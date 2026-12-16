@@ -37,6 +37,7 @@ from .schema import DealExtraction, DealStatus, ExtractionResult
 from .isin_utils import normalize_isin_candidate
 from .normalize import (
     currency_code_from_text,
+    format_settlement_display,
     is_valid_isin,
     normalize_maturity,
     normalize_quantity,
@@ -266,6 +267,18 @@ def _clean_message_text(value: Any) -> str:
     )
 
 
+def _extract_reply_text(value: Any) -> str:
+    if isinstance(value, dict):
+        return _clean_message_text(
+            value.get("body")
+            or value.get("message")
+            or value.get("message_text")
+            or value.get("text")
+            or ""
+        )
+    return _clean_message_text(value)
+
+
 def _normalize_display_name(value: Any) -> str:
     return re.sub(r"\s+", " ", _clean_message_text(value)).strip()
 
@@ -485,7 +498,7 @@ def parse_raw_chat_content(
             if is_media:
                 message_text = ""
 
-            replying_to = _clean_message_text(item.get("replying_to"))
+            replying_to = _extract_reply_text(item.get("replying_to"))
             record = {
                 "chat_id": chat_id,
                 "sender": sender,
@@ -2426,6 +2439,11 @@ def _normalize_extracted_fields(
     deal["settlement_needs_review"] = (
         settlement["needs_review"] if settlement else False
     )
+    deal["settlement_display"] = format_settlement_display(
+        deal["settlement_date"],
+        settlement_text,
+        deal.get("settlement_term") or deal["settlement_label"],
+    )
     if deal["settlement_needs_review"]:
         warnings.append("settlement_needs_review")
 
@@ -3306,7 +3324,12 @@ def compute_deal_review_summary(
         _add_reason("Cancellation refusal is not linked to an offer")
     if "ambiguous_lifecycle_event" in warnings:
         _add_reason("Ambiguous confirmation phrasing needs review")
-    if "stack_conflicting_terms" in warnings or deal.get("conflicting_terms"):
+    unresolved_conflicts = [
+        conflict
+        for conflict in (deal.get("conflicting_terms") or [])
+        if isinstance(conflict, dict) and not conflict.get("resolved", False)
+    ]
+    if "stack_conflicting_terms" in warnings or unresolved_conflicts:
         _add_reason("Conflicting stack terms require review")
 
     if not reasons and preserve_needs_review and deal.get("needs_review"):

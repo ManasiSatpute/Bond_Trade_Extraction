@@ -189,6 +189,7 @@ class BondIdentificationIntegrationTests(unittest.TestCase):
             "Synthetic trade US0378331005",
             {
                 "bond_identity_text": "US0378331005",
+                "price": None,
                 "evidence": {"bond_identity_text": ["#1"]},
             },
             None,
@@ -196,6 +197,124 @@ class BondIdentificationIntegrationTests(unittest.TestCase):
 
         self.assertEqual(result.status, BondMatchStatus.REFERENCE_UNAVAILABLE)
         self.assertIsNone(result.matched_reference)
+
+    def test_short_alias_issuer_and_trailing_zero_coupon_match_legal_entity(self):
+        index = self.reference_index(
+            [
+                (
+                    "INE04VS07438",
+                    "OXYZO FINANCIAL SERVICES LIMITED",
+                    "OXYZO FINANCIAL SERVICES LIMITED 9.60% 2027",
+                    "15-Jun-2027",
+                    "9.600000",
+                    "INR",
+                ),
+                (
+                    "INE160A08175",
+                    "PUNJAB NATIONAL BANK",
+                    "PUNJAB NATIONAL BANK 7.10% 2035",
+                    "20-Mar-2035",
+                    "7.100000",
+                    "INR",
+                ),
+            ]
+        )
+
+        isin_result = self.identify(
+            "9.60% Oxyzo June 27 INE04VS07438",
+            {
+                "issuer_text": "Oxyzo",
+                "coupon_rate": 9.6,
+                "maturity_text": "June 27",
+                "bond_identity_text": "INE04VS07438",
+                "evidence": {
+                    "issuer_text": ["#1"],
+                    "coupon_rate": ["#1"],
+                    "maturity_text": ["#1"],
+                    "bond_identity_text": ["#1"],
+                },
+            },
+            index,
+        )
+        self.assertEqual(isin_result.status, BondMatchStatus.PRIMARY_ISIN_MATCH)
+        self.assertEqual(isin_result.matched_reference.normalized_isin, "INE04VS07438")
+
+        oxyzo_secondary = self.identify(
+            "9.60% Oxyzo June 27",
+            {
+                "issuer_text": "Oxyzo",
+                "coupon_rate": 9.6,
+                "maturity_text": "June 27",
+                "evidence": {
+                    "issuer_text": ["#1"],
+                    "coupon_rate": ["#1"],
+                    "maturity_text": ["#1"],
+                },
+            },
+            index,
+        )
+        self.assertEqual(
+            oxyzo_secondary.status,
+            BondMatchStatus.SECONDARY_ISSUER_MATCH,
+        )
+        self.assertEqual(oxyzo_secondary.matched_reference.normalized_isin, "INE04VS07438")
+
+        pnb_secondary = self.identify(
+            "7.10% PNB 2035",
+            {
+                "issuer_text": "PNB",
+                "coupon_rate": 7.1,
+                "maturity_text": "2035",
+                "evidence": {
+                    "issuer_text": ["#1"],
+                    "coupon_rate": ["#1"],
+                    "maturity_text": ["#1"],
+                },
+            },
+            index,
+        )
+        self.assertEqual(
+            pnb_secondary.status,
+            BondMatchStatus.SECONDARY_ISSUER_MATCH,
+        )
+        self.assertEqual(pnb_secondary.matched_reference.normalized_isin, "INE160A08175")
+
+    def test_explicit_goi_instrument_type_normalizes_and_identifies_from_main_reference(self):
+        index = self.reference_index(
+            [
+                (
+                    "IN0020160019",
+                    "GOVERNMENT OF INDIA",
+                    "GOVERNMENT OF INDIA 18445 GOI 09MY30 7.61 FV RS 100",
+                    "09-May-2030",
+                    "7.610000",
+                    "INR",
+                ),
+            ]
+        )
+
+        result = self.identify(
+            "7.61% GOI 2030",
+            {
+                "instrument_type": "GOI",
+                "bond_identity_text": "7.61% GOI 2030",
+                "coupon_rate": 7.61,
+                "maturity_text": "2030",
+                "evidence": {
+                    "instrument_type": ["#1"],
+                    "bond_identity_text": ["#1"],
+                    "coupon_rate": ["#1"],
+                    "maturity_text": ["#1"],
+                },
+            },
+            index,
+        )
+        self.assertEqual(result.status, BondMatchStatus.IDENTIFIED_BY_TERMS)
+        self.assertEqual(result.instrument_type, "GS")
+        self.assertEqual(
+            [candidate.normalized_isin for candidate in result.candidate_references],
+            ["IN0020160019"],
+        )
 
 
 if __name__ == "__main__":

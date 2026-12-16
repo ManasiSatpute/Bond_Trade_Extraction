@@ -542,6 +542,66 @@ class BondMatchingTests(unittest.TestCase):
         with self.assertRaisesRegex(BondReferenceError, "no usable records"):
             BondReferenceIndex.load(self.csv_path)
 
+    def test_two_digit_month_year_and_legal_entity_suffix_matching(self):
+        index = self.reference_index(
+            [
+                (
+                    "INE04VS07438",
+                    "OXYZO FINANCIAL SERVICES LIMITED",
+                    "OXYZO FINANCIAL SERVICES LIMITED 9.60% 2027",
+                    "15-Jun-2027",
+                    "9.600000",
+                    "INR",
+                ),
+            ]
+        )
+        source = "9.60% Oxyzo Financial Services June 27"
+        result = match_bond(
+            BondMatchRequest(
+                trade_message_id="trade-1",
+                raw_issuer_text="Oxyzo Financial Services",
+                coupon_rate="9.6",
+                maturity_date="June 27",
+                issuer_evidence=self.evidence(
+                    source, "Oxyzo Financial Services", "issuer"
+                ),
+                coupon_evidence=self.evidence(source, "9.60", "coupon_rate"),
+                maturity_evidence=self.evidence(source, "June 27", "maturity_date"),
+            ),
+            index,
+        )
+
+        self.assertEqual(result.status, BondMatchStatus.SECONDARY_ISSUER_MATCH)
+        self.assertEqual(result.matched_reference.normalized_isin, "INE04VS07438")
+
+    def test_supplied_unmatched_issuer_does_not_dump_maturity_year_candidates(self):
+        index = self.reference_index(
+            [
+                (
+                    "US0378331005",
+                    "Synthetic Issuer",
+                    "Synthetic Bond 2035",
+                    "14-Jan-2035",
+                    "8.5000",
+                    "INR",
+                ),
+            ]
+        )
+        source = "Unknown Synthetic 2035"
+        result = match_bond(
+            BondMatchRequest(
+                trade_message_id="trade-1",
+                raw_issuer_text="Unknown Synthetic",
+                maturity_date="2035",
+                issuer_evidence=self.evidence(source, "Unknown Synthetic", "issuer"),
+                maturity_evidence=self.evidence(source, "2035", "maturity_date"),
+            ),
+            index,
+        )
+
+        self.assertEqual(result.status, BondMatchStatus.NO_MATCH)
+        self.assertEqual(result.candidate_references, ())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,54 +1,208 @@
 {
   "issuers": {
-    "Oxyzo": {"aliases": ["Oxyzo"], "industry": "NBFC"},
-    "Sammaan": {"aliases": ["Sammaan", "Samman"], "industry": "NBFC"},
-    "Muthoot": {"aliases": ["Muthoot"], "industry": "NBFC"},
-    "Vedika": {"aliases": ["Vedika"], "industry": "NBFC"},
-    "Hinduja Leyland": {"aliases": ["Hinduja Leyland", "Hinduja Leyland Finance"], "industry": "NBFC"},
-    "Indostar": {"aliases": ["Indostar"], "industry": "NBFC"},
-    "Kosamattam": {"aliases": ["Kosamattam"], "industry": "NBFC"},
-    "LIC Housing": {"aliases": ["LIC Housing"], "industry": "HOUSING_FINANCE"},
-    "Arka": {"aliases": ["Arka"], "industry": "NBFC"},
-    "NHAI": {"aliases": ["NHAI"], "industry": "PSU"},
-    "HUDCO": {"aliases": ["HUDCO"], "industry": "PSU"},
+    "Oxyzo": {
+      "aliases": ["Oxyzo", "Oxyzo Financial Services Limited", "Oxyzo Financial Services"],
+      "industry": "NBFC"
+    },
+    "Sammaan": {
+      "aliases": ["Sammaan", "Samman", "Sammaan Capital Limited", "Sammaan Finserve Limited"],
+      "industry": "NBFC"
+    },
+    "Muthoot": {
+      "aliases": ["Muthoot", "Muthoot Finance Limited", "Muthoot Fincorp Limited"],
+      "industry": "NBFC"
+    },
+    "Vedika": {
+      "aliases": ["Vedika", "Vedika Credit Capital Ltd"],
+      "industry": "NBFC"
+    },
+    "Hinduja Leyland": {
+      "aliases": ["Hinduja Leyland", "Hinduja Leyland Finance", "Hinduja Leyland Finance Limited"],
+      "industry": "NBFC"
+    },
+    "Indostar": {
+      "aliases": ["Indostar", "Indostar Capital Finance Limited"],
+      "industry": "NBFC"
+    },
+    "Kosamattam": {
+      "aliases": ["Kosamattam", "Kosamattam Finance Limited"],
+      "industry": "NBFC"
+    },
+    "LIC Housing": {
+      "aliases": ["LIC Housing", "LIC Housing Finance Ltd", "LIC Housing Finance Limited"],
+      "industry": "HOUSING_FINANCE"
+    },
+    "Arka": {
+      "aliases": ["Arka", "Arka Fincap Limited"],
+      "industry": "NBFC"
+    },
+    "NHAI": {
+      "aliases": ["NHAI", "National Highways Authority of India"],
+      "industry": "PSU"
+    },
+    "HUDCO": {
+      "aliases": ["HUDCO", "Housing and Urban Development Corporation Limited"],
+      "industry": "PSU"
+    },
     "Kerala Infrastructure Investment Fund Board": {
-      "aliases": ["Kerala Infrastructure Investment Fund Board", "KIIFB"],
+      "aliases": [
+        "Kerala Infrastructure Investment Fund Board",
+        "Kerala Infrastructure Investment  Fund Board",
+        "KIIFB"
+      ],
       "industry": "INFRASTRUCTURE"
     },
     "Meghalaya Energy Corporation": {
-      "aliases": ["Meghalaya Energy Corporation", "Meghalaya Energy"],
+      "aliases": [
+        "Meghalaya Energy Corporation",
+        "Meghalaya Energy",
+        "Meghalaya Energy Corporation Ltd"
+      ],
       "industry": "POWER"
     },
-    "PFC": {"aliases": ["PFC"], "industry": "PSU"},
-    "REC": {"aliases": ["REC"], "industry": "PSU"},
-    "NABARD": {"aliases": ["NABARD"], "industry": "PSU"},
-    "IRFC": {"aliases": ["IRFC"], "industry": "PSU"},
-    "HDFC": {"aliases": ["HDFC"], "industry": "HOUSING_FINANCE"},
-    "SBI": {"aliases": ["SBI"], "industry": "BANKING"},
-    "ICICI": {"aliases": ["ICICI"], "industry": "BANKING"},
-    "Tata Capital": {"aliases": ["Tata Capital"], "industry": "NBFC"},
-    "Bajaj Finance": {"aliases": ["Bajaj Finance"], "industry": "NBFC"},
-    "L&T": {"aliases": ["L&T"], "industry": "INFRASTRUCTURE"},
-    "Reliance": {"aliases": ["Reliance"], "industry": "CONGLOMERATE"},
-    "Poonawalla": {"aliases": ["Poonawalla"], "industry": "NBFC"},
-    "Shriram": {"aliases": ["Shriram"], "industry": "NBFC"},
-    "Cholamandalam": {"aliases": ["Cholamandalam"], "industry": "NBFC"},
-    "PNB Housing": {"aliases": ["PNB Housing"], "industry": "HOUSING_FINANCE"},
-    "Aadhar": {"aliases": ["Aadhar"], "industry": "HOUSING_FINANCE"},
-    "Can Fin": {"aliases": ["Can Fin"], "industry": "HOUSING_FINANCE"},
-    "GAIL": {"aliases": ["GAIL"], "industry": "PSU"},
-    "IOCL": {"aliases": ["IOCL"], "industry": "PSU"},
-    "ONGC": {"aliases": ["ONGC"], "industry": "PSU"},
-    "Power Grid": {"aliases": ["Power Grid"], "industry": "PSU"},
-    "NTPC": {"aliases": ["NTPC"], "industry": "POWER"},
-    "Adani Green": {"aliases": ["Adani Green"], "industry": "POWER"},
-    "Tata Power": {"aliases": ["Tata Power"], "industry": "POWER"},
-    "NHPC": {"aliases": ["NHPC"], "industry": "POWER"},
-    "Axis": {"aliases": ["Axis"], "industry": "BANKING"},
-    "Bank of Baroda": {"aliases": ["Bank of Baroda"], "industry": "BANKING"},
-    "PNB": {"aliases": ["PNB"], "industry": "BANKING"},
-    "Kotak": {"aliases": ["Kotak"], "industry": "BANKING"},
-    "Tata Sons": {"aliases": ["Tata Sons"], "industry": "CONGLOMERATE"},
-    "Bharti Airtel": {"aliases": ["Bharti Airtel"], "industry": "TELECOM"}
+    "PFC": {
+      "aliases": ["PFC", "Power Finance Corporation Limited"],
+      "industry": "PSU"
+    },
+    "REC": {
+      "aliases": ["REC", "REC Limited", "Rural Electrification Corporation Limited"],
+      "industry": "PSU"
+    },
+    "NABARD": {
+      "aliases": ["NABARD", "National Bank for Agriculture and Rural Development"],
+      "industry": "PSU"
+    },
+    "IRFC": {
+      "aliases": ["IRFC", "Indian Railway Finance Corporation Limited"],
+      "industry": "PSU"
+    },
+    "HDFC": {
+      "aliases": ["HDFC", "HDFC Bank Limited"],
+      "industry": "BANKING"
+    },
+    "SBI": {
+      "aliases": ["SBI", "State Bank of India"],
+      "industry": "BANKING"
+    },
+    "ICICI": {
+      "aliases": ["ICICI", "ICICI Bank Limited", "ICICI Home Finance Company Limited"],
+      "industry": "BANKING"
+    },
+    "Tata Capital": {
+      "aliases": ["Tata Capital", "Tata Capital Limited", "Tata Capital Housing Finance Limited"],
+      "industry": "NBFC"
+    },
+    "Bajaj Finance": {
+      "aliases": ["Bajaj Finance", "Bajaj Finance Limited"],
+      "industry": "NBFC"
+    },
+    "Bajaj Housing": {
+      "aliases": ["Bajaj Housing", "Bajaj Housing Finance Limited"],
+      "industry": "HOUSING_FINANCE"
+    },
+    "L&T": {
+      "aliases": ["L&T", "L&T Finance Limited", "L&T Infra Credit Limited"],
+      "industry": "INFRASTRUCTURE"
+    },
+    "Reliance": {
+      "aliases": ["Reliance", "Reliance Industries", "Reliance Industries Limited"],
+      "industry": "CONGLOMERATE"
+    },
+    "Poonawalla": {
+      "aliases": ["Poonawalla", "Poonawalla Fincorp Limited"],
+      "industry": "NBFC"
+    },
+    "Shriram": {
+      "aliases": ["Shriram", "Shriram Finance Limited"],
+      "industry": "NBFC"
+    },
+    "Cholamandalam": {
+      "aliases": [
+        "Cholamandalam",
+        "Cholamandalam Investment and Finance Company Limited",
+        "Cholamandalam Invt. and Fin. Co.Ltd"
+      ],
+      "industry": "NBFC"
+    },
+    "PNB Housing": {
+      "aliases": ["PNB Housing", "PNB Housing Finance Limited"],
+      "industry": "HOUSING_FINANCE"
+    },
+    "Aadhar": {
+      "aliases": ["Aadhar", "Aadhar Housing Finance Limited"],
+      "industry": "HOUSING_FINANCE"
+    },
+    "Can Fin": {
+      "aliases": ["Can Fin", "Can Fin Homes Limited"],
+      "industry": "HOUSING_FINANCE"
+    },
+    "GAIL": {
+      "aliases": ["GAIL", "GAIL (India) Limited"],
+      "industry": "PSU"
+    },
+    "IOCL": {
+      "aliases": ["IOCL", "Indian Oil Corporation Limited"],
+      "industry": "PSU"
+    },
+    "ONGC": {
+      "aliases": ["ONGC", "Oil and Natural Gas Corporation Limited"],
+      "industry": "PSU"
+    },
+    "Power Grid": {
+      "aliases": ["Power Grid", "Power Grid Corporation of India Limited"],
+      "industry": "PSU"
+    },
+    "NTPC": {
+      "aliases": ["NTPC", "NTPC Limited"],
+      "industry": "POWER"
+    },
+    "Adani Green": {
+      "aliases": ["Adani Green", "Adani Green Energy Limited"],
+      "industry": "POWER"
+    },
+    "Tata Power": {
+      "aliases": ["Tata Power", "The Tata Power Company Limited"],
+      "industry": "POWER"
+    },
+    "NHPC": {
+      "aliases": ["NHPC", "NHPC Limited"],
+      "industry": "POWER"
+    },
+    "Axis": {
+      "aliases": ["Axis", "Axis Bank Limited", "Axis Finance Limited"],
+      "industry": "BANKING"
+    },
+    "Bank of Baroda": {
+      "aliases": ["Bank of Baroda"],
+      "industry": "BANKING"
+    },
+    "PNB": {
+      "aliases": ["PNB", "Punjab National Bank"],
+      "industry": "BANKING"
+    },
+    "Kotak": {
+      "aliases": ["Kotak", "Kotak Mahindra Bank Limited", "Kotak Mahindra Prime Limited"],
+      "industry": "BANKING"
+    },
+    "SIDBI": {
+      "aliases": ["SIDBI", "Small Industries Development Bank of India"],
+      "industry": "BANKING"
+    },
+    "Keertana": {
+      "aliases": ["Keertana", "Keertana Finserv Limited"],
+      "industry": "NBFC"
+    },
+    "IIFL Samasta": {
+      "aliases": ["IIFL Samasta", "IIFL Samasta Finance Limited"],
+      "industry": "NBFC"
+    },
+    "Tata Sons": {
+      "aliases": ["Tata Sons", "Tata Sons Private Limited"],
+      "industry": "CONGLOMERATE"
+    },
+    "Bharti Airtel": {
+      "aliases": ["Bharti Airtel", "Bharti Airtel Limited"],
+      "industry": "TELECOM"
+    }
   }
 }

@@ -132,20 +132,6 @@ class MessageBondFeatures(BaseModel):
     settlement: Optional[str] = None  # e.g., 'T0', 'T1', 'T2', 'OTHER'
     settlement_date: Optional[str] = None
     settlement_text: Optional[str] = None
-    bond_type: Optional[str] = None
-    issuer_category: Optional[str] = None
-    classification_source: Optional[str] = None
-    classification_confidence: Optional[float] = None
-    classification_status: Optional[str] = None
-    owner_side: Optional[str] = None
-    offer_side: Optional[str] = None
-    potential_owner_side: Optional[str] = None
-    beneficial_owner: Optional[str] = None
-    intermediary_role: Optional[str] = None
-    dealer_side: Optional[str] = None
-    counterparty: Optional[str] = None
-    owner_identification_confidence: Optional[float] = None
-    owner_identification_status: Optional[str] = None
 
     # Classification indicators
     has_bond_terms: bool = False

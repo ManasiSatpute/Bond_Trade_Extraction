@@ -24,7 +24,7 @@ def _load_dotenv(dotenv_path: Optional[Path] = None) -> None:
 
 _load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///bond_deals.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 
 def _list_setting(name: str, default: List[str]) -> List[str]:

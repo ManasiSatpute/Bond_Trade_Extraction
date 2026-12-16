@@ -16,9 +16,9 @@ results.
 2. `POST /extract/{upload_id}` creates one context per deal stack, calls the
    configured LLM, validates every extracted value against cited source lines,
    and keeps results and review state in memory.
-3. A reviewer edits, accepts, or rejects each deal in the UI. Deal statuses are
-   exactly `CONCLUDED`, `REJECTED`, and `PENDING`; conclusion/rejection requires
-   explicit evidence from the stack.
+3. A reviewer edits, rejects, or confirms each deal in the UI. Deal statuses are
+   exactly `CONCLUDED`, `CANCELLED`, and `PENDING`; conclusion/cancellation
+   requires explicit evidence from the stack.
 4. `POST /store/{upload_id}` writes only reviewed deals and links their cited
    source messages. Bond and identification-audit records are written only
    when identification succeeds. The response includes stored/skipped counts.
@@ -69,9 +69,12 @@ environment variables or `.env`, never in code.
 
 ## Database
 
-SQLite is the default (`sqlite:///bond_deals.db`). Set `DATABASE_URL` to select
-another backend. The MySQL 8 backend uses SQLAlchemy Core and applies its Alembic
-baseline automatically at startup.
+MySQL 8 (`mysql+pymysql://...`) is required at runtime via `DATABASE_URL` in
+environment variables or `.env`. The application uses SQLAlchemy Core and applies
+Alembic migrations automatically at startup up to schema version 8 (full
+transaction parity, bond identification audit, and `completed_bond_trades`).
+SQLite is used only internally by the automated test suite when
+`BOND_TRADE_EXTRACTOR_TESTING=1` is active.
 
 Extraction contexts retain bond-specific message segments while preserving the
 original source messages for review. Quantity shorthand is normalized without

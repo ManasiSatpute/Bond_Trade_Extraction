@@ -680,6 +680,7 @@
                   <th>Price</th>
                   <th>YTM</th>
                   <th>Quantity</th>
+                  <th>Settlement</th>
                   <th>Side</th>
                   <th>Status</th>
                   <th>Flag</th>
@@ -785,6 +786,14 @@
             <td data-label="Price">${escapeHtml(deal.price ?? '—')}</td>
             <td data-label="YTM">${escapeHtml(ytmText)}</td>
             <td data-label="Quantity">${escapeHtml(deal.quantity_text || '—')}</td>
+            <td data-label="Settlement">${escapeHtml(
+              formatSettlementDisplay(
+                deal.settlement_date,
+                deal.settlement_text,
+                deal.settlement_term || deal.settlement_label,
+                deal.settlement_display,
+              )
+            )}</td>
             <td data-label="Side">${escapeHtml(side)}</td>
             <td data-label="Status">
               <span class="badge ${statusBadgeClass(status)}">${escapeHtml(status)}</span>
@@ -980,6 +989,16 @@
               : evidence[field]?.length
                 ? `<span class="field-ai">${escapeHtml(evidence[field].join(', '))}</span>`
                 : '<span class="field-missing">Missing / no source evidence</span>'}
+            ${field === 'settlement_text' && deal.settlement_date
+              ? `<span class="field-confidence">Resolved: ${escapeHtml(
+                  formatSettlementDisplay(
+                    deal.settlement_date,
+                    deal.settlement_text,
+                    deal.settlement_term || deal.settlement_label,
+                    deal.settlement_display,
+                  )
+                )}</span>`
+              : ''}
             ${typeof fieldConfidence[field] === 'number'
               ? '<span class="field-confidence">Validation available</span>'
               : ''}
@@ -1222,14 +1241,21 @@
       const entries = Object.entries(history).flatMap(([historyField, values]) =>
         (Array.isArray(values) ? values : []).map(entry => ({
           label: historyLabels[historyField] || historyField,
-          value: entry.price
-            ?? entry.yield_value
-            ?? entry.quantity
-            ?? entry.spread_raw
-            ?? entry.spread
-            ?? entry.settlement_text
-            ?? entry.settlement
-            ?? '—',
+          value: historyField === 'settlement_history'
+            ? formatSettlementDisplay(
+                entry.settlement_date,
+                entry.settlement_text ?? entry.settlement,
+              )
+            : (
+                entry.price
+                ?? entry.yield_value
+                ?? entry.quantity
+                ?? entry.spread_raw
+                ?? entry.spread
+                ?? entry.settlement_text
+                ?? entry.settlement
+                ?? '—'
+              ),
           entry,
         }))
       );
@@ -1753,7 +1779,14 @@
             </td>
 
             <td>
-              ${escapeHtml(r.settlement_text || r.settlement_display || r.settlement_date || '—')}
+              ${escapeHtml(
+                formatSettlementDisplay(
+                  r.settlement_date,
+                  r.settlement_text,
+                  r.settlement_term,
+                  r.settlement_display,
+                )
+              )}
             </td>
 
             <td>
@@ -2056,6 +2089,9 @@
           && (!tradeDate || row.trade_date === tradeDate)
           && (!status || row.trade_status === status);
       });
+      const txById = new Map(
+        (databaseCache.transactions || []).map(tx => [tx.transaction_id, tx]),
+      );
       const price = value => value === null || value === undefined
         ? 'Not provided'
         : String(value);
@@ -2096,7 +2132,15 @@
                 <td>${escapeHtml(price(row.dirty_price))}</td>
                 <td>${escapeHtml(price(row.ytm))}</td>
                 <td>${escapeHtml(row.trade_date)}</td>
-                <td>${escapeHtml(row.settlement_date || 'Not provided')}</td>
+                <td>${escapeHtml(
+                  row.settlement_date
+                    ? formatSettlementDisplay(
+                        row.settlement_date,
+                        txById.get(row.trade_id)?.settlement_text,
+                        txById.get(row.trade_id)?.settlement_term,
+                      )
+                    : 'Not provided'
+                )}</td>
                 <td>${escapeHtml(row.trade_status)}</td>
                 <td>${escapeHtml(row.validation_status)}</td>
               </tr>`).join('')}</tbody>
@@ -2109,6 +2153,48 @@
           id === 'completedTradeSearch' ? 'input' : 'change',
           () => renderCompletedTrades(container),
         ));
+    }
+
+    function formatSettlementDisplay(dateValue, textValue, termValue, displayValue) {
+      const dateText = dateValue !== null && dateValue !== undefined
+        ? String(dateValue).trim()
+        : '';
+      const existingDisplay = displayValue !== null && displayValue !== undefined
+        ? String(displayValue).trim()
+        : '';
+      let rawText = textValue !== null && textValue !== undefined
+        ? String(textValue).trim()
+        : '';
+      if (!rawText && termValue !== null && termValue !== undefined) {
+        const term = String(termValue).trim();
+        const termMap = {
+          T0: 'T+0',
+          T1: 'T+1',
+          T2: 'T+2',
+          T3: 'T+3',
+          SAME_DAY: 'Same day',
+          NEXT_DAY: 'Next day',
+        };
+        if (term.toUpperCase() !== 'OTHER') {
+          rawText = termMap[term.toUpperCase()] || term;
+        }
+      }
+      if (dateText) {
+        if (rawText) {
+          if (
+            rawText.toLowerCase() === dateText.toLowerCase() ||
+            (rawText.startsWith(`${dateText} (`) && rawText.endsWith(')'))
+          ) {
+            return rawText;
+          }
+          return `${dateText} (${rawText})`;
+        }
+        return existingDisplay && existingDisplay.startsWith(dateText)
+          ? existingDisplay
+          : dateText;
+      }
+      if (existingDisplay && existingDisplay !== '—') return existingDisplay;
+      return rawText || '—';
     }
 
     function formatAmount(value) {

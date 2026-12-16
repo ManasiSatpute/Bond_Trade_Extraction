@@ -79,6 +79,11 @@ class DealExtraction(BaseModel):
     stack_id: Optional[str] = None
     evidence_message_ids: List[str] = Field(default_factory=list)
     deal_time: Optional[str] = None
+    price_type: Optional[Literal["CLEAN", "DIRTY"]] = None
+    spread: Optional[float] = None
+    action: Optional[
+        Literal["BUY", "SELL", "TWO_WAY", "INQUIRY", "AXE"]
+    ] = None
 
     @field_validator("evidence_message_ids", mode="before")
     @classmethod
@@ -101,11 +106,6 @@ class DealExtraction(BaseModel):
             "NEGOTIATING": "PENDING",
             "UNCERTAIN": "PENDING",
         }.get(normalized, normalized)
-    price_type: Optional[Literal["CLEAN", "DIRTY"]] = None
-    spread: Optional[float] = None
-    action: Optional[
-        Literal["BUY", "SELL", "TWO_WAY", "INQUIRY", "AXE"]
-    ] = None
 
 
 class ExtractionResult(BaseModel):
