@@ -1,0 +1,16 @@
+[11/08/26, 10:00:00 AM] Chat: ‎Messages and calls are end-to-end encrypted.
+[11/08/26, 10:00:10 AM] Person 02: Hi team
+[11/08/26, 10:00:15 AM] Person 16: Hello
+[11/08/26, 10:00:20 AM] Person 02: How's the market?
+[11/08/26, 10:00:25 AM] Person 16: Flat
+[11/08/26, 10:00:30 AM] Person 02: Any news?
+[11/08/26, 10:00:35 AM] Person 16: RBI policy next week
+[11/08/26, 10:00:40 AM] Person 02: Ok
+[11/08/26, 10:01:00 AM] Person 02: Btw, I need to buy 3Cr 8.25 SDL 2029
+[11/08/26, 10:01:10 AM] Person 16: I can offer at 8.30
+[11/08/26, 10:01:15 AM] Person 02: 8.28?
+[11/08/26, 10:01:20 AM] Person 16: 8.29 final
+[11/08/26, 10:01:25 AM] Person 02: done
+[11/08/26, 10:01:30 AM] Person 16: done
+[11/08/26, 10:02:00 AM] Person 02: Thanks, let's catch up later
+[11/08/26, 10:02:05 AM] Person 16: Sure

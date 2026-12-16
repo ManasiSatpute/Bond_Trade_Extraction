@@ -1,0 +1,35 @@
+# Virtual environments
+.venv/
+.venvWhatsapp/
+venv/
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+*.egg-info/
+.ipynb_checkpoints/
+
+# Databases (generated at runtime)
+*.db
+Whatsaapp_to_Sql*
+/baseline/
+/data/*
+!/data/README.md
+
+# Private data
+.env
+.env.*
+!.env.example
+/uploads/
+/chat_*.txt
+*.jsonl
+*whatsapp*.txt
+*WhatsApp*Chat*.txt
+
+# OS / editor
+.DS_Store
+.github/
+AGENTS.md
+milestone/
+
+
