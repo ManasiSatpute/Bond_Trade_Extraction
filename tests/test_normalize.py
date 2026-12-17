@@ -4,6 +4,7 @@ from datetime import datetime
 from bond_trade_extractor.normalize import (
     detect_partial_isins,
     extract_isins,
+    format_settlement_display,
     is_valid_isin,
     normalize_maturity,
     normalize_quantity,
@@ -114,6 +115,33 @@ class SettlementNormalizationTests(unittest.TestCase):
         self.assertEqual(result["relative_part"]["date"], "2026-01-06")
         self.assertEqual(result["t_plus_part"]["date"], "2026-01-06")
         self.assertIsNone(resolve_settlement("", datetime(2026, 1, 5))["settlement_date"])
+
+    def test_format_settlement_display_prioritizes_exact_date_with_term_in_brackets(self):
+        self.assertEqual(
+            format_settlement_display("2026-10-27", "T+1", "T1"),
+            "2026-10-27 (T+1)",
+        )
+        self.assertEqual(
+            format_settlement_display("2026-10-26", "Mon VD", "OTHER"),
+            "2026-10-26 (Mon VD)",
+        )
+        self.assertEqual(
+            format_settlement_display("2026-10-27", None, "T1"),
+            "2026-10-27 (T+1)",
+        )
+        self.assertEqual(
+            format_settlement_display("2026-10-27", "2026-10-27", "OTHER"),
+            "2026-10-27",
+        )
+        self.assertEqual(
+            format_settlement_display("2026-10-27", None, "OTHER"),
+            "2026-10-27",
+        )
+        self.assertEqual(
+            format_settlement_display(None, "T+1", "T1"),
+            "T+1",
+        )
+        self.assertEqual(format_settlement_display(None, None, None), "—")
 
 
 class MaturityAndIsinTests(unittest.TestCase):

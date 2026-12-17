@@ -163,7 +163,8 @@ class ApiAndUiRegressionTests(unittest.TestCase):
         self.assertIn("r.buyer_text || r.buyer", static_html)
         self.assertIn("r.seller_text || r.seller", static_html)
         self.assertIn("r.price ?? r.final_price", static_html)
-        self.assertIn("r.settlement_text || r.settlement_display", static_html)
+        self.assertIn("formatSettlementDisplay(", static_html)
+        self.assertIn("r.settlement_display", static_html)
         self.assertIn("unassigned_messages", static_html)
 
     def test_process_extraction_context_does_not_mutate_raw_model_deal(self):

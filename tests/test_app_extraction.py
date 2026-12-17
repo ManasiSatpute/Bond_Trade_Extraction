@@ -324,6 +324,38 @@ class AppExtractionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(app._get_upload_session("expired"))
         self.assertNotIn("expired", app.UPLOAD_SESSIONS)
 
+    async def test_extract_honors_max_contexts_and_reports_skipped_limit(self):
+        upload_id = "max-contexts-upload"
+        app._store_upload_session(upload_id, {
+            "upload_id": upload_id,
+            "parsed_messages": [],
+            "parse_report": {},
+        })
+        contexts = [
+            context("first", "2026-01-01", "first snippet"),
+            context("second", "2026-01-02", "second snippet"),
+        ]
+        llm_mock = Mock(return_value=(
+            {"deals": [], "prompt_version": "test"},
+            {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        ))
+        with (
+            patch.object(app.config, "MAX_CONTEXTS", 1),
+            patch.object(
+                app.pipeline,
+                "group_into_trade_contexts",
+                return_value=(contexts, []),
+            ),
+            patch.object(app.pipeline, "call_llm_extraction", llm_mock),
+            patch.object(app.pipeline, "get_model_context_length", return_value=100),
+        ):
+            report = await extract_result(upload_id)
+
+        self.assertEqual(llm_mock.call_count, 1)
+        self.assertEqual(report["contexts_detected"], 2)
+        self.assertEqual(report["trade_contexts_count"], 1)
+        self.assertEqual(report["skipped_context_limit"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

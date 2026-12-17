@@ -547,6 +547,114 @@ def resolve_settlement(
     }
 
 
+_SETTLEMENT_TERM_DISPLAY = {
+    "T0": "T+0",
+    "T1": "T+1",
+    "T2": "T+2",
+    "T3": "T+3",
+    "SAME_DAY": "Same day",
+    "NEXT_DAY": "Next day",
+}
+
+
+def format_settlement_display(
+    settlement_date: Any = None,
+    settlement_text: Optional[str] = None,
+    settlement_term: Optional[str] = None,
+) -> str:
+    """Format exact settlement date primarily, with relative term in brackets."""
+    exact_date = ""
+    if isinstance(settlement_date, datetime):
+        exact_date = settlement_date.date().isoformat()
+    elif isinstance(settlement_date, date):
+        exact_date = settlement_date.isoformat()
+    elif isinstance(settlement_date, str) and settlement_date.strip():
+        exact_date = settlement_date.strip()
+
+    raw_text = str(settlement_text).strip() if settlement_text is not None else ""
+    if not raw_text and settlement_term is not None:
+        candidate_term = str(settlement_term).strip()
+        upper_term = candidate_term.upper()
+        if upper_term != "OTHER":
+            raw_text = _SETTLEMENT_TERM_DISPLAY.get(upper_term, candidate_term)
+
+    if exact_date:
+        if raw_text:
+            if (
+                raw_text.casefold() == exact_date.casefold()
+                or (raw_text.startswith(f"{exact_date} (") and raw_text.endswith(")"))
+            ):
+                return raw_text
+            return f"{exact_date} ({raw_text})"
+        return exact_date
+    if raw_text:
+        return raw_text
+    return "—"
+
+
+def infer_settlement_date_from_timestamps(
+    settlement_text: Optional[str],
+    evidence_payload: Any,
+    linked_timestamps: Iterable[Any],
+    market_holidays: Optional[Iterable[str]] = None,
+) -> Optional[str]:
+    """Infer an ISO settlement date from persisted metadata or linked message times."""
+    import json
+
+    metadata_history: List[Dict[str, Any]] = []
+    parsed_evidence = evidence_payload
+    if isinstance(evidence_payload, str) and evidence_payload.strip():
+        try:
+            parsed_evidence = json.loads(evidence_payload)
+        except ValueError:
+            parsed_evidence = None
+    if isinstance(parsed_evidence, dict):
+        deal_meta = parsed_evidence.get("__deal_metadata__")
+        if isinstance(deal_meta, dict):
+            history = deal_meta.get("negotiation_history")
+            if isinstance(history, dict):
+                raw_history = history.get("settlement_history")
+                if isinstance(raw_history, list):
+                    metadata_history = [
+                        item for item in raw_history if isinstance(item, dict)
+                    ]
+
+    target_text = (settlement_text or "").strip().casefold()
+    if metadata_history:
+        for entry in reversed(metadata_history):
+            entry_date = entry.get("settlement_date")
+            entry_text = str(entry.get("settlement_text") or "").strip().casefold()
+            if entry_date and (not target_text or entry_text == target_text):
+                return str(entry_date)
+        for entry in reversed(metadata_history):
+            if entry.get("settlement_date"):
+                return str(entry["settlement_date"])
+
+    if not settlement_text or not str(settlement_text).strip():
+        return None
+
+    parsed_dts: List[datetime] = []
+    for raw_ts in linked_timestamps:
+        if isinstance(raw_ts, datetime):
+            parsed_dts.append(raw_ts)
+        elif isinstance(raw_ts, str) and raw_ts.strip():
+            try:
+                parsed_dts.append(
+                    datetime.fromisoformat(raw_ts.strip().replace("Z", "+00:00"))
+                )
+            except ValueError:
+                continue
+    if not parsed_dts:
+        return None
+
+    resolved = resolve_settlement(
+        str(settlement_text),
+        max(parsed_dts),
+        market_holidays=market_holidays,
+    )
+    return resolved.get("settlement_date")
+
+
 def normalize_maturity(text: str) -> Dict[str, Optional[str]]:
     """Parse maturity text without fabricating an unknown day."""
     normalized = _normalize_text(text)

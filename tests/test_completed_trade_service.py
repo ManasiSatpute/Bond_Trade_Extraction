@@ -409,3 +409,81 @@ def test_supplied_chat_fixture_can_be_parsed_and_source_linked(tmp_path):
         connection.close()
     assert links == len(source_messages)
     assert fetch_completed_trades(url) == []
+
+
+def test_prepare_completed_trade_scopes_classification_and_currency_to_deal_messages():
+    unrelated_tbill_usd = {
+        "message_id": "unrelated-tbill",
+        "sender": "Other Desk",
+        "timestamp": "2026-12-16T09:00:00",
+        "message_text": "91 day T-Bill 1M USD indicative quote",
+    }
+    seller_msg = {
+        "message_id": "corp-seller",
+        "sender": "Seller Two",
+        "timestamp": "2026-12-16T10:00:00",
+        "message_text": (
+            "I confirm sale to Buyer One. INR 5 Crore Reliance Industries NCD 8.50% "
+            "ISIN INE002A01018. Buyer One and Seller Two, maturity 15/01/2033. "
+            "Deal confirmed at 8.40%."
+        ),
+    }
+    buyer_msg = {
+        "message_id": "corp-buyer",
+        "sender": "Buyer One",
+        "timestamp": "2026-12-16T10:01:00",
+        "message_text": "I agree to the trade with Seller Two at 8.40%.",
+    }
+    deal = {
+        "source_stack_id": "corp-stack-1",
+        "stack_status_hint": "CONCLUDED",
+        "status": "CONCLUDED",
+        "is_indicative": False,
+        "instrument_name": "Reliance Industries NCD",
+        "bond_identity_text": "Reliance Industries NCD",
+        "isin": "INE002A01018",
+        "isin_text": "INE002A01018",
+        "issuer_name": "Reliance Industries",
+        "issuer_text": "Reliance Industries",
+        "bond_type": "CORPORATE",
+        "buyer_name": "Buyer One",
+        "buyer_text": "Buyer One",
+        "seller_name": "Seller Two",
+        "seller_text": "Seller Two",
+        "quantity_text": "INR 5 Crore",
+        "currency": "INR",
+        "coupon_rate": 8.50,
+        "maturity_date": "2033-01-15",
+        "maturity_text": "15/01/2033",
+        "ytm": 8.40,
+        "trade_date": None,
+        "price_type": None,
+        "message_ids": ["corp-seller", "corp-buyer"],
+        "evidence_message_ids": ["corp-seller", "corp-buyer"],
+        "buyer_confirmation_message_ids": ["corp-buyer"],
+        "seller_confirmation_message_ids": ["corp-seller"],
+        "message_number_map": {"#1": "corp-seller", "#2": "corp-buyer"},
+        "evidence": {
+            "status": ["#1", "#2"],
+            "buyer_text": ["#1"],
+            "seller_text": ["#1"],
+            "quantity_text": ["#1"],
+            "currency": ["#1"],
+            "maturity_text": ["#1"],
+        },
+        "field_confidence": {
+            "bond_identity_text": 1.0,
+            "isin_text": 1.0,
+            "issuer_text": 1.0,
+            "buyer_text": 1.0,
+            "seller_text": 1.0,
+            "quantity_text": 1.0,
+            "currency": 1.0,
+            "maturity_text": 1.0,
+        },
+    }
+
+    outcome = prepare_completed_trade(deal, [unrelated_tbill_usd, seller_msg, buyer_msg])
+    assert outcome["eligible"], outcome["reasons"]
+    assert outcome["payload"].bond_type == "CORPORATE"
+    assert outcome["payload"].currency == "INR"

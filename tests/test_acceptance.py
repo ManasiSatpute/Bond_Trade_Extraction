@@ -130,8 +130,9 @@ def test_review_and_store_acceptance_flow(tmp_path):
             assert edit_response.status_code == 200
             edited = edit_response.json()
             assert edited["price"] == 98.75
+            assert "Missing price and YTM" not in edited["review_reasons"]
             for key, value in original.items():
-                if key != "price":
+                if key not in {"price", "review_reasons"}:
                     assert edited[key] == value
 
             review_response = client.post(

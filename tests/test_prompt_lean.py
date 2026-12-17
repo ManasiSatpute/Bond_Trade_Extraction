@@ -47,7 +47,7 @@ class LeanPromptTests(unittest.TestCase):
             hashlib.sha256(
                 pipeline.EXTRACTION_SYSTEM_PROMPT.encode("utf-8")
             ).hexdigest(),
-            "f94cd3fe7d95ab1c42acb572f6ef4e22d98e47b9ccdf1153cecceb417b21dd39",
+            "cb9eb18d40bed288b903b3dc2d2446d9a44685b161b29c622efc8513608fa839",
         )
         self.assertEqual(
             hashlib.sha256(

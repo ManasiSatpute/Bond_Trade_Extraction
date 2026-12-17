@@ -1,7 +1,8 @@
 """Build evidence-grounded Phase 4 matching requests from extracted deals."""
 
-import re
 from dataclasses import replace
+from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .bond_matching import (
@@ -73,6 +74,20 @@ def _find_value_span(source_text: str, value: Any) -> Optional[Tuple[int, int]]:
         match = re.search(rf"(?<![\d.]){number}(?:\s*%)?(?![\d.])", source_text)
         if match:
             return match.start(), match.end()
+        try:
+            target = Decimal(str(value))
+        except InvalidOperation:
+            return None
+        for num_match in re.finditer(
+            r"(?<![\d.])\d+(?:\.\d+)?(?:\s*%)?(?![\d.])",
+            source_text,
+        ):
+            raw_num = num_match.group(0).rstrip("%").strip()
+            try:
+                if Decimal(raw_num) == target:
+                    return num_match.start(), num_match.end()
+            except InvalidOperation:
+                continue
     return None
 
 
@@ -122,9 +137,9 @@ def _instrument_type_evidence(
     instrument_type: str,
 ) -> Optional[BondFieldEvidence]:
     patterns = {
-        "SDL": r"\b(?:SDL|STATE DEVELOPMENT LOAN)\b",
-        "TBILL": r"\b(?:T[- ]?BILLS?|TREASURY BILL)\b",
-        "GS": r"\b(?:GS|GOVERNMENT SECURITY|GOVT(?:\.|ERNMENT)? BOND)\b",
+        "SDL": r"\b(?:SDLS?|STATE DEVELOPMENT LOANS?)\b",
+        "TBILL": r"\b(?:T[- ]?BILLS?|TREASURY BILLS?)\b",
+        "GS": r"\b(?:GS|G-?SEC|GOI|GOVERNMENT SECURIT(?:Y|IES)|GOVT(?:\.|ERNMENT)? BONDS?)\b",
     }
     pattern = patterns.get(instrument_type)
     if pattern is None:
@@ -163,9 +178,9 @@ def _identity_term_evidence(
     Optional[BondFieldEvidence],
 ]:
     instrument_patterns = {
-        "SDL": r"\b(?:SDL|STATE DEVELOPMENT LOAN)\b",
-        "TBILL": r"\b(?:T[- ]?BILLS?|TREASURY BILL)\b",
-        "GS": r"\b(?:GS|GOVERNMENT SECURITY|GOVT(?:\.|ERNMENT)? BOND)\b",
+        "SDL": r"\b(?:SDLS?|STATE DEVELOPMENT LOANS?)\b",
+        "TBILL": r"\b(?:T[- ]?BILLS?|TREASURY BILLS?)\b",
+        "GS": r"\b(?:GS|G-?SEC|GOI|GOVERNMENT SECURIT(?:Y|IES)|GOVT(?:\.|ERNMENT)? BONDS?)\b",
     }
     pattern = instrument_patterns.get(instrument_type)
     if pattern is None:
@@ -275,18 +290,57 @@ def _isin_result(
                 seen_messages.add(message_id)
                 references.append((citation, message_id))
     if not references:
-        return None, None
-
-    extracted = []
-    for citation, message_id in references:
-        source_text = messages_by_id[message_id].get("message_text", "")
-        if not isinstance(source_text, str):
-            continue
-        result = extract_isin_from_message(source_text, message_id)
-        for candidate in result.candidates:
-            extracted.append((citation, message_id, candidate))
-    if not extracted:
-        return None, references[0][1]
+        reverse_citations = {
+            msg_id: citation for citation, msg_id in message_number_map.items()
+        }
+        fallback_extracted = []
+        for message_id in deal.get("message_ids") or []:
+            if (
+                isinstance(message_id, str)
+                and message_id in messages_by_id
+                and message_id not in seen_messages
+            ):
+                source_text = messages_by_id[message_id].get("message_text", "")
+                if not isinstance(source_text, str):
+                    continue
+                result = extract_isin_from_message(source_text, message_id)
+                citation = reverse_citations.get(message_id, "#1")
+                for candidate in result.candidates:
+                    if candidate.format_valid and candidate.checksum_valid is True:
+                        fallback_extracted.append((citation, message_id, candidate))
+        if not fallback_extracted:
+            return None, None
+        extracted = fallback_extracted
+        references = [(c, m) for c, m, _ in fallback_extracted]
+    else:
+        extracted = []
+        for citation, message_id in references:
+            source_text = messages_by_id[message_id].get("message_text", "")
+            if not isinstance(source_text, str):
+                continue
+            result = extract_isin_from_message(source_text, message_id)
+            for candidate in result.candidates:
+                extracted.append((citation, message_id, candidate))
+        if not extracted:
+            reverse_citations = {
+                msg_id: citation for citation, msg_id in message_number_map.items()
+            }
+            for message_id in deal.get("message_ids") or []:
+                if (
+                    isinstance(message_id, str)
+                    and message_id in messages_by_id
+                    and message_id not in seen_messages
+                ):
+                    seen_messages.add(message_id)
+                    source_text = messages_by_id[message_id].get("message_text", "")
+                    if isinstance(source_text, str):
+                        result = extract_isin_from_message(source_text, message_id)
+                        citation = reverse_citations.get(message_id, "#1")
+                        for candidate in result.candidates:
+                            if candidate.format_valid and candidate.checksum_valid is True:
+                                extracted.append((citation, message_id, candidate))
+        if not extracted:
+            return None, references[0][1]
 
     anchor_message_id = extracted[0][1]
     evidence_by_isin: Dict[str, List[IsinEvidence]] = {}
@@ -389,18 +443,19 @@ def identify_extracted_deal(
         str(deal.get(field) or "")
         for field in ("instrument_type", "bond_identity_text", "security_description")
     )
-    instrument_type = str(deal.get("instrument_type") or "").upper()
-    if not instrument_type:
-        if re.search(r"\b(?:SDL|STATE DEVELOPMENT LOAN)\b", identity_text, re.I):
-            instrument_type = "SDL"
-        elif re.search(r"\b(?:T[- ]?BILLS?|TREASURY BILL)\b", identity_text, re.I):
-            instrument_type = "TBILL"
-        elif re.search(
-            r"\b(?:GS|GOVERNMENT SECURITY|GOVT(?:\.|ERNMENT)? BOND)\b",
-            identity_text,
-            re.I,
-        ):
-            instrument_type = "GS"
+    raw_instrument_type = str(deal.get("instrument_type") or "").strip()
+    instrument_type = raw_instrument_type.upper()
+    check_text = raw_instrument_type if instrument_type else identity_text
+    if re.search(r"\b(?:SDLS?|STATE DEVELOPMENT LOANS?)\b", check_text, re.I):
+        instrument_type = "SDL"
+    elif re.search(r"\b(?:T[- ]?BILLS?|TREASURY BILLS?)\b", check_text, re.I):
+        instrument_type = "TBILL"
+    elif re.search(
+        r"\b(?:GS|G-?SEC|GOI|GOVERNMENT SECURIT(?:Y|IES)|GOVT(?:\.|ERNMENT)? BONDS?)\b",
+        check_text,
+        re.I,
+    ):
+        instrument_type = "GS"
     instrument_type_evidence = (
         _instrument_type_evidence(
             deal,

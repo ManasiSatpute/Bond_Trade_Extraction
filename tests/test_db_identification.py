@@ -706,7 +706,7 @@ class NullableBondMigrationTests(unittest.TestCase):
         self.assertEqual(transaction["bond_id"], "synthetic-bond")
         self.assertEqual(audit["audit_id"], "synthetic-audit")
         self.assertEqual(audit["identification_status"], "synthetic-status")
-        self.assertEqual(version, 6)
+        self.assertEqual(version, db.SCHEMA_VERSION)
         self.assertEqual(foreign_key_violations, [])
         self.assertIn(
             "idx_transactions_source_context_deal",

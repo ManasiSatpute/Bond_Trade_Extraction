@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import threading
 import unicodedata
 from dataclasses import dataclass
@@ -93,6 +94,186 @@ def normalize_issuer_key(value: Optional[str]) -> str:
         return ""
     normalized = unicodedata.normalize("NFKC", value)
     return " ".join(normalized.casefold().split())
+
+
+_LEGAL_SUFFIX_TOKENS = {
+    "limited",
+    "ltd",
+    "private",
+    "pvt",
+    "inc",
+    "incorporated",
+    "corp",
+    "corporation",
+    "co",
+    "company",
+    "plc",
+    "llc",
+    "llp",
+}
+_ISSUER_DESCRIPTOR_TOKENS = _LEGAL_SUFFIX_TOKENS | {
+    "financial",
+    "services",
+    "service",
+    "finance",
+    "fincorp",
+    "finserv",
+    "capital",
+    "housing",
+    "home",
+    "investments",
+    "investment",
+    "credits",
+    "credit",
+    "holdings",
+    "holding",
+    "industries",
+    "industry",
+    "infra",
+    "infrastructure",
+    "energy",
+    "power",
+    "bank",
+    "banking",
+    "india",
+    "ventures",
+    "solutions",
+    "enterprises",
+    "properties",
+    "realtors",
+    "realty",
+    "microfinance",
+    "mercantile",
+    "trust",
+    "prime",
+    "securities",
+    "gilts",
+    "telecom",
+    "green",
+    "solar",
+    "renewable",
+    "rural",
+    "electrification",
+    "highway",
+    "highways",
+    "authority",
+    "development",
+    "urban",
+    "railway",
+    "agriculture",
+    "oil",
+    "natural",
+    "gas",
+    "board",
+    "fund",
+}
+_SDL_STATE_CODES = {
+    "andhra pradesh": ("AP",),
+    "andhra": ("AP",),
+    "arunachal pradesh": ("ARN",),
+    "arunachal": ("ARN",),
+    "assam": ("ASM",),
+    "bihar": ("BH",),
+    "chhattisgarh": ("CHT",),
+    "goa": ("GOA",),
+    "gujarat": ("GUJ",),
+    "haryana": ("HAR",),
+    "karnataka": ("KAR", "KRN"),
+    "kerala": ("KER",),
+    "manipur": ("MAN",),
+    "meghalaya": ("MEG",),
+    "maharashtra": ("MH",),
+    "mizoram": ("MIZ",),
+    "madhya pradesh": ("MP",),
+    "nagaland": ("NAG",),
+    "puducherry": ("PDC",),
+    "pondicherry": ("PDC",),
+    "punjab": ("PJB",),
+    "rajasthan": ("RAJ",),
+    "sikkim": ("SKM",),
+    "telangana": ("TLG",),
+    "tamil nadu": ("TN",),
+    "tamilnadu": ("TN",),
+    "tripura": ("TRI",),
+    "uttarakhand": ("UKD",),
+    "uttar pradesh": ("UP",),
+    "west bengal": ("WB",),
+    "bengal": ("WB",),
+}
+_SDL_ALL_CODES = {
+    code
+    for codes in _SDL_STATE_CODES.values()
+    for code in codes
+}
+
+
+def normalize_issuer_base_key(value: Optional[str]) -> str:
+    """Normalize issuer name and strip trailing corporate legal suffixes."""
+    normalized = normalize_issuer_key(value)
+    if not normalized:
+        return ""
+    tokens = re.sub(r"[.,]+", " ", normalized).split()
+    while len(tokens) > 1 and tokens[-1] in _LEGAL_SUFFIX_TOKENS:
+        tokens.pop()
+    return " ".join(tokens)
+
+
+def _issuer_tokens(value: Optional[str]) -> Tuple[str, ...]:
+    base = normalize_issuer_base_key(value)
+    if not base:
+        return ()
+    return tuple(re.findall(r"[a-z0-9&]+", base))
+
+
+def issuers_match_name_or_legal_entity(
+    left: Optional[str],
+    right: Optional[str],
+) -> bool:
+    """Return True if two issuer strings identify the same corporate entity."""
+    norm_left = normalize_issuer_key(left)
+    norm_right = normalize_issuer_key(right)
+    if not norm_left or not norm_right:
+        return False
+    if norm_left == norm_right:
+        return True
+    if canonical_issuer_key(left) == canonical_issuer_key(right):
+        return True
+    base_left = normalize_issuer_base_key(left)
+    base_right = normalize_issuer_base_key(right)
+    if base_left and base_left == base_right:
+        return True
+    tokens_left = _issuer_tokens(left)
+    tokens_right = _issuer_tokens(right)
+    if not tokens_left or not tokens_right:
+        return False
+    short_tokens, long_tokens = (
+        (tokens_left, tokens_right)
+        if len(tokens_left) <= len(tokens_right)
+        else (tokens_right, tokens_left)
+    )
+    if len(short_tokens) == len(long_tokens):
+        return False
+    if len(short_tokens[0]) < 2:
+        return False
+    if long_tokens[:len(short_tokens)] != short_tokens:
+        return False
+    trailing = long_tokens[len(short_tokens):]
+    return all(token in _ISSUER_DESCRIPTOR_TOKENS for token in trailing)
+
+
+def extract_sdl_state_codes(text: Optional[str]) -> Tuple[str, ...]:
+    """Extract reference SDL state codes (e.g. 'MH', 'GUJ') from state hints."""
+    if not text:
+        return ()
+    lowered = normalize_issuer_key(text)
+    for state_name, codes in _SDL_STATE_CODES.items():
+        if re.search(rf"(?<![a-z0-9]){re.escape(state_name)}(?![a-z0-9])", lowered):
+            return codes
+    upper_tokens = set(re.findall(r"\b[A-Z]{2,3}\b", text))
+    matched = tuple(sorted(upper_tokens & _SDL_ALL_CODES))
+    if matched:
+        return matched
+    return ()
 
 
 @lru_cache(maxsize=1)
@@ -212,6 +393,39 @@ class BondReferenceIndex:
     ) -> None:
         self._records_by_isin = MappingProxyType(dict(records_by_isin))
         self._records_by_issuer = MappingProxyType(dict(records_by_issuer))
+        records_by_base: Dict[str, list[BondReferenceRecord]] = {}
+        records_by_first_word: Dict[str, list[BondReferenceRecord]] = {}
+        govt_records: list[BondReferenceRecord] = []
+        for issuer_key, recs in self._records_by_issuer.items():
+            base_key = normalize_issuer_base_key(issuer_key)
+            if base_key:
+                records_by_base.setdefault(base_key, []).extend(recs)
+            tokens = _issuer_tokens(issuer_key)
+            if tokens:
+                records_by_first_word.setdefault(tokens[0], []).extend(recs)
+        for recs in self._records_by_isin.values():
+            record = recs[0]
+            isin = record.normalized_isin
+            desc_upper = (record.source_values.get("SECURITY_DESCRIPTION") or "").upper()
+            issuer_upper = (record.source_values.get("NAME_OF_ISSUER") or "").upper()
+            if (
+                isin.startswith("IN00")
+                or (
+                    not isin.startswith(("INE", "INF"))
+                    and (
+                        "STATE DEVELOPMENT LOAN" in issuer_upper
+                        or "STATE DEVELOPMENT LOAN" in desc_upper
+                    )
+                )
+            ):
+                govt_records.append(record)
+        self._records_by_base_issuer = MappingProxyType(
+            {k: tuple(v) for k, v in records_by_base.items()}
+        )
+        self._records_by_first_word = MappingProxyType(
+            {k: tuple(v) for k, v in records_by_first_word.items()}
+        )
+        self._govt_records = tuple(govt_records)
         self.metadata = metadata
 
     @classmethod
@@ -452,7 +666,94 @@ class BondReferenceIndex:
         issuer: Optional[str],
     ) -> Tuple[BondReferenceRecord, ...]:
         key = normalize_issuer_key(issuer)
-        return self._records_by_issuer.get(key, ()) if key else ()
+        if not key:
+            return ()
+        exact = self._records_by_issuer.get(key)
+        if exact:
+            return exact
+        base_key = normalize_issuer_base_key(issuer)
+        if base_key:
+            base_matches = self._records_by_base_issuer.get(base_key)
+            if base_matches:
+                return base_matches
+        tokens = _issuer_tokens(issuer)
+        if not tokens:
+            return ()
+        word_bucket = self._records_by_first_word.get(tokens[0], ())
+        if not word_bucket:
+            return ()
+        seen_isins: set[str] = set()
+        matched: list[BondReferenceRecord] = []
+        for record in word_bucket:
+            if issuers_match_name_or_legal_entity(
+                issuer,
+                record.source_values.get("NAME_OF_ISSUER"),
+            ):
+                if record.normalized_isin not in seen_isins:
+                    seen_isins.add(record.normalized_isin)
+                    matched.append(record)
+        return tuple(matched)
+
+    def find_government_candidates(
+        self,
+        instrument_type: str,
+        coupon: Optional[Decimal],
+        maturity_year: Optional[int],
+        state_hint: Optional[str] = None,
+    ) -> Tuple[BondReferenceRecord, ...]:
+        """Search IN00 / State Development Loan rows already loaded in this index."""
+        kind = (instrument_type or "").upper()
+        if kind not in {"GS", "SDL", "TBILL"} or maturity_year is None:
+            return ()
+        state_codes = extract_sdl_state_codes(state_hint) if kind == "SDL" else ()
+        matches: list[BondReferenceRecord] = []
+        for record in self._govt_records:
+            if record.maturity_date is None or record.maturity_date.year != maturity_year:
+                continue
+            desc = (record.source_values.get("SECURITY_DESCRIPTION") or "").upper()
+            issuer = (record.source_values.get("NAME_OF_ISSUER") or "").upper()
+            is_sdl = "STATE DEVELOPMENT LOAN" in issuer or "STATE DEVELOPMENT LOAN" in desc
+            is_tbill = bool(
+                "TBILL" in desc
+                or "T-BILL" in desc
+                or "TREASURY" in desc
+                or re.search(r"\b(?:91|182|364)\s*D\b", desc)
+            )
+            if kind == "SDL":
+                if not is_sdl:
+                    continue
+                if state_codes and not any(
+                    re.search(rf"\b{re.escape(code)}\b", desc) for code in state_codes
+                ):
+                    continue
+            elif kind == "TBILL":
+                if not (record.normalized_isin.startswith("IN00") and is_tbill):
+                    continue
+            elif kind == "GS":
+                if (
+                    not record.normalized_isin.startswith("IN00")
+                    or is_sdl
+                    or is_tbill
+                    or " SGB " in desc
+                    or "SOVEREIGN GOLD" in desc
+                ):
+                    continue
+            if coupon is not None:
+                raw_rate = (record.source_values.get("INTEREST_RATE") or "").removesuffix("%").strip()
+                if not raw_rate:
+                    if kind != "TBILL":
+                        continue
+                else:
+                    try:
+                        ref_coupon = Decimal(raw_rate)
+                    except InvalidOperation:
+                        continue
+                    if ref_coupon != coupon:
+                        continue
+            elif kind != "TBILL":
+                continue
+            matches.append(record)
+        return tuple(matches)
 
     def candidates_by_maturity_year(
         self,

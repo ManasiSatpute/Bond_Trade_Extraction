@@ -14,6 +14,7 @@ from .bond_reference import (
     GovernmentSecuritiesReferenceIndex,
     canonical_issuer_key,
     issuer_alias_variants,
+    issuers_match_name_or_legal_entity,
     normalize_issuer_key,
     parse_reference_maturity_date,
 )
@@ -126,13 +127,23 @@ def _parse_maturity(value: Union[date, str]) -> Optional[date]:
     for date_format in (
         "%d%b%Y",
         "%d%b%y",
+        "%d-%b-%y",
         "%b %Y",
         "%B %Y",
+        "%b %y",
+        "%B %y",
     ):
         try:
             return datetime.strptime(stripped, date_format).date()
         except ValueError:
             continue
+    cleaned = re.sub(r"[-/]+", " ", stripped).strip()
+    if cleaned != stripped:
+        for date_format in ("%b %Y", "%B %Y", "%b %y", "%B %y"):
+            try:
+                return datetime.strptime(cleaned, date_format).date()
+            except ValueError:
+                continue
     try:
         return parse_reference_maturity_date(stripped)
     except ValueError:
@@ -152,8 +163,8 @@ def _maturity_precision(value: Optional[Union[date, str]]) -> Optional[str]:
     if any(
         re.fullmatch(pattern, stripped, re.IGNORECASE)
         for pattern in (
-            r"[A-Za-z]{3,9}\s+\d{4}",
-            r"\d{4}\s+[A-Za-z]{3,9}",
+            r"[A-Za-z]{3,9}[-\s]+(?:\d{4}|\d{2})",
+            r"(?:\d{4}|\d{2})[-\s]+[A-Za-z]{3,9}",
         )
     ):
         return "month"
@@ -190,15 +201,15 @@ def _instrument_key(value: str) -> Optional[str]:
     normalized = value.upper().strip()
     if normalized in {"SDL", "GS", "TBILL"}:
         return normalized
-    if re.search(r"\b(?:STATE DEVELOPMENT LOAN|SDL)\b", normalized):
+    if re.search(r"\b(?:STATE DEVELOPMENT LOANS?|SDLS?)\b", normalized):
         return "SDL"
     if re.search(
-        r"\b(?:T[- ]?BILLS?|TREASURY BILL)\b",
+        r"\b(?:T[- ]?BILLS?|TREASURY BILLS?)\b",
         normalized,
     ):
         return "TBILL"
     if re.search(
-        r"\b(?:GS|GOVERNMENT SECURITY|GOVT(?:\.|ERNMENT)? BOND)\b",
+        r"\b(?:GS|G-?SEC|GOI|GOVERNMENT SECURIT(?:Y|IES)|GOVT(?:\.|ERNMENT)? BONDS?)\b",
         normalized,
     ):
         return "GS"
@@ -276,10 +287,7 @@ def _isin_evidence_is_supported(
 
 
 def _issuer_evidence_matches(source_value: str, raw_value: str) -> bool:
-    return (
-        normalize_issuer_key(source_value) == normalize_issuer_key(raw_value)
-        or canonical_issuer_key(source_value) == canonical_issuer_key(raw_value)
-    )
+    return issuers_match_name_or_legal_entity(source_value, raw_value)
 
 
 def _request_field_evidence(
@@ -376,12 +384,20 @@ def _secondary_candidates(request: BondMatchRequest, index: BondReferenceIndex) 
     if not request.raw_issuer_text or not request.raw_issuer_text.strip():
         return _SecondaryResult((), (), "No issuer text was supplied.")
 
-    issuer_candidates = index.candidates_by_issuer(request.raw_issuer_text)
-    if not issuer_candidates:
-        for variant in issuer_alias_variants(request.raw_issuer_text):
-            issuer_candidates = index.candidates_by_issuer(variant)
-            if issuer_candidates:
-                break
+    seen_isins: set[str] = set()
+    collected: list[BondReferenceRecord] = []
+
+    def _collect(records: Tuple[BondReferenceRecord, ...]) -> None:
+        for record in records:
+            if record.normalized_isin not in seen_isins:
+                seen_isins.add(record.normalized_isin)
+                collected.append(record)
+
+    _collect(index.candidates_by_issuer(request.raw_issuer_text))
+    for variant in issuer_alias_variants(request.raw_issuer_text):
+        _collect(index.candidates_by_issuer(variant))
+
+    issuer_candidates = tuple(collected)
     if not issuer_candidates:
         return _SecondaryResult(
             (), (), "No exact normalized issuer-key match exists in the reference index."
@@ -523,8 +539,13 @@ def _government_terms_result(
     request: BondMatchRequest,
     attempted: Tuple[str, ...],
     government_reference_index: Optional[GovernmentSecuritiesReferenceIndex],
+    reference_index: Optional[BondReferenceIndex] = None,
 ) -> Optional[BondMatchResult]:
-    instrument_type = (request.instrument_type or "").upper()
+    instrument_type = (
+        _instrument_key(request.instrument_type)
+        if request.instrument_type
+        else None
+    ) or ""
     coupon = _parse_rate(request.coupon_rate) if request.coupon_rate is not None else None
     maturity = _parse_maturity(request.maturity_date) if request.maturity_date is not None else None
     if (
@@ -534,19 +555,42 @@ def _government_terms_result(
     ):
         return None
 
-    candidates = (
-        government_reference_index.candidates_by_terms(coupon, maturity.year)
-        if government_reference_index is not None
-        else ()
-    )
+    candidates: Tuple[BondReferenceRecord, ...] = ()
+    candidate_label = "government reference candidate(s)"
+    has_candidate_source = government_reference_index is not None
+    if government_reference_index is not None:
+        candidates = government_reference_index.candidates_by_terms(coupon, maturity.year)
+    elif reference_index is not None and hasattr(reference_index, "find_government_candidates"):
+        state_hint = " ".join(
+            part
+            for part in (
+                request.raw_issuer_text or "",
+                request.security_description or "",
+                request.instrument_type_evidence.source_message_text
+                if request.instrument_type_evidence is not None
+                else "",
+                request.maturity_evidence.source_message_text
+                if request.maturity_evidence is not None
+                else "",
+            )
+            if part
+        )
+        candidates = reference_index.find_government_candidates(
+            instrument_type,
+            coupon,
+            maturity.year,
+            state_hint=state_hint,
+        )
+        if candidates:
+            has_candidate_source = True
+            candidate_label = "reference candidate(s)"
+
     explanation = (
         f"Identified as {instrument_type} by coupon and maturity year; "
         "no ISIN was selected."
     )
-    if government_reference_index is not None:
-        explanation += (
-            f" {len(candidates)} government reference candidate(s) match."
-        )
+    if has_candidate_source:
+        explanation += f" {len(candidates)} {candidate_label} match."
     return _make_result(
         request,
         BondMatchStatus.IDENTIFIED_BY_TERMS,
@@ -650,6 +694,17 @@ def match_bond(
                 "none",
                 (),
                 evidence_error,
+            )
+        if isin_status == IsinStatus.VALID_ISIN:
+            return _make_result(
+                request,
+                BondMatchStatus.REFERENCE_UNAVAILABLE,
+                "none",
+                tuple(attempted),
+                "No bond reference index was supplied.",
+                isin_status=isin_status,
+                normalized_isin=normalized_isin,
+                source_evidence=evidence,
             )
         government_result = _government_terms_result(
             request,
@@ -898,10 +953,40 @@ def match_bond(
             source_evidence=evidence,
         )
 
+    if isin_status == IsinStatus.VALID_ISIN:
+        if len(secondary.candidates) == 1:
+            secondary_record = secondary.candidates[0]
+            if secondary_record.normalized_isin != normalized_isin:
+                return _make_result(
+                    request,
+                    BondMatchStatus.CONFLICTING_EVIDENCE,
+                    "conflict",
+                    tuple(attempted),
+                    "The source-supported valid ISIN was absent from the reference "
+                    "index, while issuer details matched a different reference ISIN.",
+                    candidate_references=(secondary_record,),
+                    isin_status=isin_status,
+                    normalized_isin=normalized_isin,
+                    source_evidence=evidence,
+                )
+        return _make_result(
+            request,
+            BondMatchStatus.VALID_ISIN_NOT_FOUND,
+            "primary_isin",
+            tuple(attempted),
+            "The valid, source-supported ISIN is absent from the reference index. "
+            + secondary.explanation,
+            candidate_references=secondary.candidates,
+            isin_status=isin_status,
+            normalized_isin=normalized_isin,
+            source_evidence=evidence,
+        )
+
     government_result = _government_terms_result(
         request,
         tuple(attempted),
         government_reference_index,
+        reference_index=reference_index,
     )
     if government_result is not None:
         return government_result
@@ -925,22 +1010,6 @@ def match_bond(
         )
     if len(secondary.candidates) == 1:
         secondary_record = secondary.candidates[0]
-        if normalized_isin and (
-            isin_status == IsinStatus.VALID_ISIN
-            and secondary_record.normalized_isin != normalized_isin
-        ):
-            return _make_result(
-                request,
-                BondMatchStatus.CONFLICTING_EVIDENCE,
-                "conflict",
-                tuple(attempted),
-                "The source-supported valid ISIN was absent from the reference "
-                "index, while issuer details matched a different reference ISIN.",
-                candidate_references=(secondary_record,),
-                isin_status=isin_status,
-                normalized_isin=normalized_isin,
-                source_evidence=evidence,
-            )
         return _make_result(
             request,
             BondMatchStatus.SECONDARY_ISSUER_MATCH,
@@ -954,20 +1023,7 @@ def match_bond(
             source_evidence=evidence,
             reviewer_edited_secondary=("issuer" in request.reviewer_edited_fields),
         )
-
-    if isin_status == IsinStatus.VALID_ISIN:
-        return _make_result(
-            request,
-            BondMatchStatus.VALID_ISIN_NOT_FOUND,
-            "primary_isin",
-            tuple(attempted),
-            "The valid, source-supported ISIN is absent from the reference index. "
-            + secondary.explanation,
-            isin_status=isin_status,
-            normalized_isin=normalized_isin,
-            source_evidence=evidence,
-        )
-    if _maturity_precision(request.maturity_date) == "year":
+    if not issuer_supplied and _maturity_precision(request.maturity_date) == "year":
         parsed_maturity = _parse_maturity(request.maturity_date)
         year_candidates = (
             reference_index.candidates_by_maturity_year(parsed_maturity.year)

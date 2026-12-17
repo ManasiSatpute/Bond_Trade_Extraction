@@ -285,7 +285,7 @@ _SELL_ACTION_RE = re.compile(
     re.I,
 )
 _BUY_ACTION_RE = re.compile(
-    r"\b(?:buying|buy|bid|bidding|interested|looking\s+to\s+buy|looking\s+for|looking|need|required|wanted|lena\s+hai|can\s+take|want\s+to\s+buy)\b",
+    r"\b(?:buying|buy|bid|bidding|looking\s+to\s+buy|looking\s+for|need|required|wanted|lena\s+hai|can\s+take|want\s+to\s+buy)\b",
     re.I,
 )
 _TWO_WAY_ACTION_RE = re.compile(

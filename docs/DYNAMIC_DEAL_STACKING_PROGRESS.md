@@ -12,8 +12,8 @@ unassigned messages.
 The configured LLM extracts structured fields and message-line citations.
 Validation checks those citations against the stack snippet, normalizes supported
 values, and prevents unsupported values or statuses from being accepted.
-`CONCLUDED`, `REJECTED`, and `PENDING` are the only deal statuses.
-`CONCLUDED` and `REJECTED` require matching explicit stack evidence; questions
+`CONCLUDED`, `CANCELLED`, and `PENDING` are the only deal statuses.
+`CONCLUDED` and `CANCELLED` require matching explicit stack evidence; questions
 and requests for confirmation do not count as confirmation.
 
 Upload messages, stacks, extraction results, and review states stay in the

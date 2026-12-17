@@ -130,7 +130,7 @@ def identify_owner(
     dealer_side = context.get("dealer_side")
 
     interested_buyer = bool(re.search(
-        r"\b(?:interested|i\s+can\s+take|buying|looking\s+to\s+buy|want\s+to\s+buy|bid|take\s+\d)\b",
+        r"\b(?:i\s+can\s+take|buying|looking\s+to\s+buy|want\s+to\s+buy|bid|take\s+\d)\b",
         lower,
     ))
     seller_cue = bool(re.search(
