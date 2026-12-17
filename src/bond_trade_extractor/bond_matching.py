@@ -695,6 +695,17 @@ def match_bond(
                 (),
                 evidence_error,
             )
+        if isin_status == IsinStatus.VALID_ISIN:
+            return _make_result(
+                request,
+                BondMatchStatus.REFERENCE_UNAVAILABLE,
+                "none",
+                tuple(attempted),
+                "No bond reference index was supplied.",
+                isin_status=isin_status,
+                normalized_isin=normalized_isin,
+                source_evidence=evidence,
+            )
         government_result = _government_terms_result(
             request,
             (),
@@ -942,6 +953,35 @@ def match_bond(
             source_evidence=evidence,
         )
 
+    if isin_status == IsinStatus.VALID_ISIN:
+        if len(secondary.candidates) == 1:
+            secondary_record = secondary.candidates[0]
+            if secondary_record.normalized_isin != normalized_isin:
+                return _make_result(
+                    request,
+                    BondMatchStatus.CONFLICTING_EVIDENCE,
+                    "conflict",
+                    tuple(attempted),
+                    "The source-supported valid ISIN was absent from the reference "
+                    "index, while issuer details matched a different reference ISIN.",
+                    candidate_references=(secondary_record,),
+                    isin_status=isin_status,
+                    normalized_isin=normalized_isin,
+                    source_evidence=evidence,
+                )
+        return _make_result(
+            request,
+            BondMatchStatus.VALID_ISIN_NOT_FOUND,
+            "primary_isin",
+            tuple(attempted),
+            "The valid, source-supported ISIN is absent from the reference index. "
+            + secondary.explanation,
+            candidate_references=secondary.candidates,
+            isin_status=isin_status,
+            normalized_isin=normalized_isin,
+            source_evidence=evidence,
+        )
+
     government_result = _government_terms_result(
         request,
         tuple(attempted),
@@ -970,22 +1010,6 @@ def match_bond(
         )
     if len(secondary.candidates) == 1:
         secondary_record = secondary.candidates[0]
-        if normalized_isin and (
-            isin_status == IsinStatus.VALID_ISIN
-            and secondary_record.normalized_isin != normalized_isin
-        ):
-            return _make_result(
-                request,
-                BondMatchStatus.CONFLICTING_EVIDENCE,
-                "conflict",
-                tuple(attempted),
-                "The source-supported valid ISIN was absent from the reference "
-                "index, while issuer details matched a different reference ISIN.",
-                candidate_references=(secondary_record,),
-                isin_status=isin_status,
-                normalized_isin=normalized_isin,
-                source_evidence=evidence,
-            )
         return _make_result(
             request,
             BondMatchStatus.SECONDARY_ISSUER_MATCH,
@@ -998,19 +1022,6 @@ def match_bond(
             normalized_isin=normalized_isin,
             source_evidence=evidence,
             reviewer_edited_secondary=("issuer" in request.reviewer_edited_fields),
-        )
-
-    if isin_status == IsinStatus.VALID_ISIN:
-        return _make_result(
-            request,
-            BondMatchStatus.VALID_ISIN_NOT_FOUND,
-            "primary_isin",
-            tuple(attempted),
-            "The valid, source-supported ISIN is absent from the reference index. "
-            + secondary.explanation,
-            isin_status=isin_status,
-            normalized_isin=normalized_isin,
-            source_evidence=evidence,
         )
     if not issuer_supplied and _maturity_precision(request.maturity_date) == "year":
         parsed_maturity = _parse_maturity(request.maturity_date)

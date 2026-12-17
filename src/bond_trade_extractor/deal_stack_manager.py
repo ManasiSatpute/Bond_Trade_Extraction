@@ -1481,8 +1481,12 @@ class DealStackManager:
                 if not terms.buyer:
                     terms.buyer = features.sender
                     _track_evidence("buyer", features.sender)
-            elif len(terms.counterparties) >= 2:
-                # If one side is known, associate second counterparty with opposite side
+            elif len(terms.counterparties) >= 2 and not (
+                re.search(r"\b(?:interested|indicative|curious)\b", features.message_text, re.I)
+                and features.owner_side != "BUY"
+                and features.action != "BUY"
+                and features.lifecycle_event_type not in {"DEAL_CONFIRMED", "BUYER_CONFIRMATION"}
+            ):
                 if terms.action == "SELL" and terms.seller and not terms.buyer and features.sender != terms.seller:
                     terms.buyer = features.sender
                     _track_evidence("buyer", features.sender)

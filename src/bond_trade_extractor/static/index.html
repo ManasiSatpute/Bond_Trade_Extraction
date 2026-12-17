@@ -977,8 +977,22 @@
         && typeof deal.field_confidence === 'object'
         ? deal.field_confidence
         : {};
+      const fieldEvidenceDetails = deal.field_evidence_details
+        && typeof deal.field_evidence_details === 'object'
+        ? deal.field_evidence_details
+        : {};
       const historyMarkup = renderNegotiationTrace(deal);
-      const fieldInput = (field, label, value, type = 'text') => `
+      const fieldInput = (field, label, value, type = 'text') => {
+        const detailList = Array.isArray(fieldEvidenceDetails[field])
+          ? fieldEvidenceDetails[field]
+          : [];
+        const hasSourceEvidence = Boolean(evidence[field]?.length || detailList.length);
+        const detailSummary = detailList.length
+          ? detailList.map(item =>
+              [item.citation, item.sender, item.timestamp].filter(Boolean).join(' · ')
+            ).join('; ')
+          : (evidence[field] || []).join(', ');
+        return `
         <label class="review-field">
           <span>${label}</span>
           <input type="${type}" data-review-field="${field}"
@@ -986,8 +1000,8 @@
           <span class="review-field-meta">
             ${manuallyEdited.includes(field)
               ? '<b class="field-manual">Manually edited</b>'
-              : evidence[field]?.length
-                ? `<span class="field-ai">${escapeHtml(evidence[field].join(', '))}</span>`
+              : hasSourceEvidence
+                ? `<span class="field-ai">${escapeHtml(detailSummary)}</span>`
                 : '<span class="field-missing">Missing / no source evidence</span>'}
             ${field === 'settlement_text' && deal.settlement_date
               ? `<span class="field-confidence">Resolved: ${escapeHtml(
@@ -1010,7 +1024,7 @@
               : ''}
           </span>
         </label>
-      `;
+      `; };
       const statusOptions = [
         'PENDING', 'CANCELLED', 'CONCLUDED',
       ];

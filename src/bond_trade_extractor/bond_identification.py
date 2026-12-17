@@ -290,18 +290,57 @@ def _isin_result(
                 seen_messages.add(message_id)
                 references.append((citation, message_id))
     if not references:
-        return None, None
-
-    extracted = []
-    for citation, message_id in references:
-        source_text = messages_by_id[message_id].get("message_text", "")
-        if not isinstance(source_text, str):
-            continue
-        result = extract_isin_from_message(source_text, message_id)
-        for candidate in result.candidates:
-            extracted.append((citation, message_id, candidate))
-    if not extracted:
-        return None, references[0][1]
+        reverse_citations = {
+            msg_id: citation for citation, msg_id in message_number_map.items()
+        }
+        fallback_extracted = []
+        for message_id in deal.get("message_ids") or []:
+            if (
+                isinstance(message_id, str)
+                and message_id in messages_by_id
+                and message_id not in seen_messages
+            ):
+                source_text = messages_by_id[message_id].get("message_text", "")
+                if not isinstance(source_text, str):
+                    continue
+                result = extract_isin_from_message(source_text, message_id)
+                citation = reverse_citations.get(message_id, "#1")
+                for candidate in result.candidates:
+                    if candidate.format_valid and candidate.checksum_valid is True:
+                        fallback_extracted.append((citation, message_id, candidate))
+        if not fallback_extracted:
+            return None, None
+        extracted = fallback_extracted
+        references = [(c, m) for c, m, _ in fallback_extracted]
+    else:
+        extracted = []
+        for citation, message_id in references:
+            source_text = messages_by_id[message_id].get("message_text", "")
+            if not isinstance(source_text, str):
+                continue
+            result = extract_isin_from_message(source_text, message_id)
+            for candidate in result.candidates:
+                extracted.append((citation, message_id, candidate))
+        if not extracted:
+            reverse_citations = {
+                msg_id: citation for citation, msg_id in message_number_map.items()
+            }
+            for message_id in deal.get("message_ids") or []:
+                if (
+                    isinstance(message_id, str)
+                    and message_id in messages_by_id
+                    and message_id not in seen_messages
+                ):
+                    seen_messages.add(message_id)
+                    source_text = messages_by_id[message_id].get("message_text", "")
+                    if isinstance(source_text, str):
+                        result = extract_isin_from_message(source_text, message_id)
+                        citation = reverse_citations.get(message_id, "#1")
+                        for candidate in result.candidates:
+                            if candidate.format_valid and candidate.checksum_valid is True:
+                                extracted.append((citation, message_id, candidate))
+        if not extracted:
+            return None, references[0][1]
 
     anchor_message_id = extracted[0][1]
     evidence_by_isin: Dict[str, List[IsinEvidence]] = {}

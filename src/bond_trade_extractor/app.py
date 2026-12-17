@@ -559,6 +559,76 @@ async def cancel_extraction(upload_id: str):
     }
 
 
+def _build_field_evidence_details(
+    deal: Dict[str, Any],
+    parsed_messages: List[Dict[str, Any]],
+    message_number_map: Dict[str, str],
+) -> Dict[str, List[Dict[str, Any]]]:
+    messages_by_id = {
+        message.get("message_id"): message
+        for message in parsed_messages
+        if isinstance(message, dict) and isinstance(message.get("message_id"), str)
+    }
+    evidence_map = deal.get("evidence")
+    if not isinstance(evidence_map, dict):
+        evidence_map = {}
+    field_confidence = deal.get("field_confidence")
+    if not isinstance(field_confidence, dict):
+        field_confidence = {}
+
+    tracked_fields = (
+        "isin_text",
+        "partial_isin_text",
+        "bond_identity_text",
+        "issuer_text",
+        "maturity_text",
+        "coupon_rate",
+        "credit_rating",
+        "quantity_text",
+        "ytm",
+        "price",
+        "settlement_text",
+        "buyer_text",
+        "seller_text",
+        "owner_side",
+        "status",
+    )
+    details: Dict[str, List[Dict[str, Any]]] = {}
+    for field in tracked_fields:
+        value = deal.get(field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        citations = evidence_map.get(field)
+        if not isinstance(citations, list) or not citations:
+            continue
+        conf = field_confidence.get(field, 0.0)
+        v_status = "VALIDATED" if conf == 1.0 else "PENDING"
+        entries: List[Dict[str, Any]] = []
+        for citation in citations:
+            if not isinstance(citation, str):
+                continue
+            msg_id = message_number_map.get(citation)
+            msg = messages_by_id.get(msg_id) if msg_id else None
+            if not msg_id or msg is None:
+                continue
+            raw_ts = msg.get("timestamp")
+            if raw_ts is None and isinstance(msg.get("dt"), datetime):
+                raw_ts = msg["dt"].isoformat()
+            entries.append({
+                "value": value,
+                "citation": citation,
+                "message_id": msg_id,
+                "timestamp": raw_ts,
+                "sender": msg.get("sender"),
+                "evidence_text": msg.get("message_text"),
+                "validation_status": v_status,
+                "confidence": conf,
+            })
+        if entries:
+            details[field] = entries
+    return details
+
+
 def _validate_and_identify_deal(
     deal: Dict[str, Any],
     parsed_messages: List[Dict[str, Any]],
@@ -603,7 +673,38 @@ def _validate_and_identify_deal(
         reference_error,
         government_reference_index,
     )
+    if (
+        isinstance(match_result, BondMatchResult)
+        and not validated.get("isin_text")
+        and match_result.normalized_isin
+        and match_result.status.value != "conflicting_evidence"
+        and match_result.isin_source_evidence
+    ):
+        validated["isin_text"] = match_result.normalized_isin
+        validated["partial_isin_text"] = None
+        reverse_citations = {
+            msg_id: citation for citation, msg_id in message_number_map.items()
+        }
+        evidence_map = validated.get("evidence")
+        if not isinstance(evidence_map, dict):
+            evidence_map = {}
+            validated["evidence"] = evidence_map
+        isin_refs = list(evidence_map.get("isin_text") or [])
+        for ev in match_result.isin_source_evidence:
+            ref = reverse_citations.get(ev.message_id)
+            if ref and ref not in isin_refs:
+                isin_refs.append(ref)
+        if isin_refs:
+            evidence_map["isin_text"] = isin_refs
+            field_conf = validated.get("field_confidence")
+            if isinstance(field_conf, dict):
+                field_conf["isin_text"] = 1.0
     validated["identification"] = identification_summary(match_result)
+    validated["field_evidence_details"] = _build_field_evidence_details(
+        validated,
+        parsed_messages,
+        message_number_map,
+    )
     review_reasons, summary_needs_review = pipeline.compute_deal_review_summary(
         validated,
         validated["identification"],

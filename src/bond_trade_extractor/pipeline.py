@@ -34,7 +34,7 @@ from .bond_reference import (
     load_issuer_aliases,
 )
 from .schema import DealExtraction, DealStatus, ExtractionResult
-from .isin_utils import normalize_isin_candidate
+from .isin_utils import extract_isin_from_message, normalize_isin_candidate
 from .normalize import (
     currency_code_from_text,
     format_settlement_display,
@@ -2884,6 +2884,98 @@ def _reconcile_price_and_ytm(
                 cited_lines["price"] = [p_line]
 
 
+def _recover_missing_isin_and_evidence(
+    validated: Dict[str, Any],
+    context_snippet: Optional[str],
+    warnings: List[str],
+) -> None:
+    if not context_snippet:
+        return
+    numbered = _numbered_lines(context_snippet)
+    if not numbered:
+        return
+    evidence = validated.get("evidence")
+    if not isinstance(evidence, dict):
+        evidence = {}
+        validated["evidence"] = evidence
+
+    if (
+        not validated.get("isin_text")
+        and not validated.get("partial_isin_text")
+        and "partial_isin" not in warnings
+    ):
+        found_isins: Dict[str, List[str]] = {}
+        for ref, line in numbered.items():
+            res = extract_isin_from_message(_evidence_body(line), ref)
+            for candidate in res.candidates:
+                if candidate.format_valid and candidate.checksum_valid is True:
+                    found_isins.setdefault(candidate.normalized_identifier, []).append(ref)
+        if len(found_isins) == 1:
+            normalized_isin, refs = next(iter(found_isins.items()))
+            validated["isin_text"] = normalized_isin
+            if not evidence.get("isin_text"):
+                evidence["isin_text"] = list(dict.fromkeys(refs))
+
+    recoverable_fields = (
+        "isin_text",
+        "bond_identity_text",
+        "issuer_text",
+        "maturity_text",
+        "coupon_rate",
+        "quantity_text",
+        "ytm",
+        "price",
+        "seller_text",
+        "buyer_text",
+        "settlement_text",
+    )
+    for field in recoverable_fields:
+        value = validated.get(field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        existing = evidence.get(field)
+        if isinstance(existing, list) and existing:
+            continue
+        matched_refs = [
+            ref
+            for ref, line in numbered.items()
+            if _value_appears_in_lines(field, value, [line])
+        ]
+        if matched_refs:
+            evidence[field] = matched_refs
+
+
+def _clear_interest_only_buyer(
+    validated: Dict[str, Any],
+    verified: Dict[str, bool],
+    cited_lines: Dict[str, List[str]],
+    confirmed_citations: List[str],
+    warnings: List[str],
+) -> None:
+    if confirmed_citations or not validated.get("buyer_text"):
+        return
+    buyer_lines = cited_lines.get("buyer_text") or []
+    if not buyer_lines:
+        return
+    buy_commitment_re = re.compile(
+        r"\b(?:buying|buy|bid|bidding|i\s+can\s+take|looking\s+to\s+buy|"
+        r"want\s+to\s+buy|take\s+\d|buyer\s+is|confirmed|confirm|done|taken|agreed|closed)\b",
+        re.I,
+    )
+    interest_or_inquiry_re = re.compile(
+        r"\b(?:interested|interest|indicative|curious|checking)\b",
+        re.I,
+    )
+    bodies = [_evidence_body(line) for line in buyer_lines]
+    if any(interest_or_inquiry_re.search(body) for body in bodies) and not any(
+        buy_commitment_re.search(body) for body in bodies
+    ):
+        validated["buyer_text"] = None
+        verified["buyer_text"] = False
+        if "buyer_inferred_from_interest_cleared" not in warnings:
+            warnings.append("buyer_inferred_from_interest_cleared")
+
+
 def validate_extraction(
     deal: Any,
     context_snippet: Optional[str] = None,
@@ -2974,6 +3066,7 @@ def validate_extraction(
         if not validated.get("partial_isin_text"):
             validated["partial_isin_text"] = None
 
+    _recover_missing_isin_and_evidence(validated, context_snippet, warnings)
     verified, evidence_warnings, cited_lines = _evidence_check(
         validated,
         context_snippet,
@@ -3022,6 +3115,13 @@ def validate_extraction(
             and str(event.get("event_type") or "").upper() == "SELLER_CONFIRMATION"
             and _stack_status_citation(context_snippet, event, message_number_map)
         )
+    )
+    _clear_interest_only_buyer(
+        validated,
+        verified,
+        cited_lines,
+        confirmed_citations,
+        warnings,
     )
     numbered_context = _numbered_lines(context_snippet)
     if validated.get("buyer_text") and validated.get("seller_text"):
@@ -3230,6 +3330,17 @@ def validate_extraction(
         for field, is_verified in verified.items()
         if validated.get(field) is not None
     }
+    validated["trade_status"] = validated["status"]
+    validated["validation_status"] = (
+        "VERIFIED"
+        if (validated["status"] == "CONCLUDED" and not missing_fields and not errors)
+        else "PENDING"
+    )
+    validated["settlement_status"] = (
+        "SETTLED"
+        if (validated["status"] == "CONCLUDED" and validated.get("settlement_date"))
+        else "PENDING"
+    )
     validated["errors"] = errors
     validated["warnings"] = warnings
     validated["missing_fields"] = missing_fields
